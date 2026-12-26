@@ -25,8 +25,20 @@
       "description": "The routes of the actions Community management contributes."
     },
     {
+      "name": "erpnext",
+      "description": "The routes of the actions ERPNext contributes."
+    },
+    {
       "name": "metering",
       "description": "The routes of the actions Metering contributes."
+    },
+    {
+      "name": "monitoring",
+      "description": "The routes of the actions Monitoring contributes."
+    },
+    {
+      "name": "notifying",
+      "description": "The routes of the actions Notifying contributes."
     },
     {
       "name": "operations",
@@ -39,6 +51,10 @@
     {
       "name": "payments",
       "description": "The routes of the actions Payments contributes."
+    },
+    {
+      "name": "site-checks",
+      "description": "The routes of the actions Site checks contributes."
     }
   ],
   "paths": {
@@ -1910,6 +1926,1001 @@
               "billing_usage_unacknowledged"
             ],
             "prepareWithValues": true,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/checks/microgrids/{id}/runs": {
+      "post": {
+        "operationId": "postChecksMicrogridsIdRuns",
+        "tags": [
+          "site-checks"
+        ],
+        "summary": "Start a run",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the microgrid the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "microgrid"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "title": "Checklist",
+                    "description": "The checklist version the run uses; it is frozen once the run starts."
+                  },
+                  "title": {
+                    "title": "Title",
+                    "description": "Optional, such as First visit or Retest after fixes.",
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "version_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `site_checks_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "site_checks_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `site_checks_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "site_checks_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "checks.start-run",
+            "title": "Start a run",
+            "plugin": "site-checks",
+            "target": "microgrid",
+            "method": "POST",
+            "path": "/api/checks/microgrids/[id]/runs",
+            "bind": {
+              "path": {
+                "id": "microgrid"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "version_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "title": "Checklist",
+                  "description": "The checklist version the run uses; it is frozen once the run starts."
+                },
+                "title": {
+                  "title": "Title",
+                  "description": "Optional, such as First visit or Retest after fixes.",
+                  "type": "string",
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "version_id"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "none",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "any",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "unsafe"
+          }
+        ]
+      }
+    },
+    "/api/checks/organizations/{id}/checklists": {
+      "post": {
+        "operationId": "postChecksOrganizationsIdChecklists",
+        "tags": [
+          "site-checks"
+        ],
+        "summary": "Import a checklist",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the organization the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The route takes multipart/form-data, not JSON: the file in `file` and nothing else.",
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "contentMediaType": "application/octet-stream",
+                    "description": "Checklist file (JSON): application/json, at most 524288 bytes.",
+                    "x-mgm-max-bytes": 524288
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "additionalProperties": false
+              },
+              "encoding": {
+                "file": {
+                  "contentType": "application/json"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `site_checks_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "site_checks_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `site_checks_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "site_checks_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "checks.import-checklist",
+            "title": "Import a checklist",
+            "plugin": "site-checks",
+            "target": "organization",
+            "method": "POST",
+            "path": "/api/checks/organizations/[id]/checklists",
+            "bind": {
+              "path": {
+                "id": "organization"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "file": {
+              "field": "file",
+              "label": "Checklist file (JSON)",
+              "accept": [
+                "application/json"
+              ],
+              "maxBytes": 524288
+            },
+            "risk": "write",
+            "confirm": "none",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "any",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "unsafe"
+          }
+        ]
+      }
+    },
+    "/api/checks/results/{resultId}": {
+      "put": {
+        "operationId": "putChecksResultsResultId",
+        "tags": [
+          "site-checks"
+        ],
+        "summary": "Record a line",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "resultId",
+            "in": "path",
+            "required": true,
+            "description": "The id of the checks.result the action is sent for.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "x-mgm-entity-kind": "checks.result"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "meets",
+                      "fails",
+                      "clarify",
+                      "not_applicable",
+                      "monitoring"
+                    ],
+                    "title": "Status"
+                  },
+                  "reading": {
+                    "title": "Reading",
+                    "description": "In the line's unit; empty for none.",
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "comment": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 4000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Comment"
+                  },
+                  "revision": {
+                    "title": "Revision",
+                    "description": "The line's revision this change is based on. When given, a change to a line changed since is refused (409 site_checks_result_changed); sending values the line already holds is never refused.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "status",
+                  "reading",
+                  "comment"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `site_checks_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "site_checks_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `site_checks_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "site_checks_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "checks.record-result",
+            "title": "Record a line",
+            "plugin": "site-checks",
+            "target": "checks.result",
+            "method": "PUT",
+            "path": "/api/checks/results/[resultId]",
+            "bind": {
+              "path": {
+                "resultId": "checks.result"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "meets",
+                    "fails",
+                    "clarify",
+                    "not_applicable",
+                    "monitoring"
+                  ],
+                  "title": "Status"
+                },
+                "reading": {
+                  "title": "Reading",
+                  "description": "In the line's unit; empty for none.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "comment": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 4000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Comment"
+                },
+                "revision": {
+                  "title": "Revision",
+                  "description": "The line's revision this change is based on. When given, a change to a line changed since is refused (409 site_checks_result_changed); sending values the line already holds is never refused.",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "status",
+                "reading",
+                "comment"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "none",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "any",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/checks/results/{resultId}/photos": {
+      "post": {
+        "operationId": "postChecksResultsResultIdPhotos",
+        "tags": [
+          "site-checks"
+        ],
+        "summary": "Add a photo",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "resultId",
+            "in": "path",
+            "required": true,
+            "description": "The id of the checks.result the action is sent for.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "x-mgm-entity-kind": "checks.result"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The route takes multipart/form-data, not JSON: the file in `file` and nothing else.",
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "contentMediaType": "application/octet-stream",
+                    "description": "Photo: image/jpeg, image/png, image/webp, at most 3145728 bytes.",
+                    "x-mgm-max-bytes": 3145728
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "additionalProperties": false
+              },
+              "encoding": {
+                "file": {
+                  "contentType": "image/jpeg, image/png, image/webp"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `site_checks_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "site_checks_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `site_checks_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "site_checks_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "checks.add-photo",
+            "title": "Add a photo",
+            "plugin": "site-checks",
+            "target": "checks.result",
+            "method": "POST",
+            "path": "/api/checks/results/[resultId]/photos",
+            "bind": {
+              "path": {
+                "resultId": "checks.result"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "file": {
+              "field": "file",
+              "label": "Photo",
+              "accept": [
+                "image/jpeg",
+                "image/png",
+                "image/webp"
+              ],
+              "maxBytes": 3145728
+            },
+            "risk": "write",
+            "confirm": "none",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "any",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "unsafe"
+          }
+        ]
+      }
+    },
+    "/api/checks/runs/{runId}/submit": {
+      "post": {
+        "operationId": "postChecksRunsRunIdSubmit",
+        "tags": [
+          "site-checks"
+        ],
+        "summary": "Submit the run",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "description": "The id of the checks.run the action is sent for.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "x-mgm-entity-kind": "checks.run"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "The route reads an empty body as `{}`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `site_checks_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "site_checks_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `site_checks_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "site_checks_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "checks.submit-run",
+            "title": "Submit the run",
+            "plugin": "site-checks",
+            "target": "checks.run",
+            "method": "POST",
+            "path": "/api/checks/runs/[runId]/submit",
+            "bind": {
+              "path": {
+                "runId": "checks.run"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "any",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -5052,7 +6063,7 @@
             ]
           },
           "409": {
-            "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `community_management_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `gui_action_refused`: The action's own prepare refused it, for a reason other than not finding its record. The status and the message are the action's.\n- `gui_action_unavailable`: The action's own available() said no for this record; the message says why.\n- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `operations_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
+            "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `community_management_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `erpnext_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `gui_action_refused`: The action's own prepare refused it, for a reason other than not finding its record. The status and the message are the action's.\n- `gui_action_unavailable`: The action's own available() said no for this record; the message says why.\n- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `monitoring_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `notifying_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `operations_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `site_checks_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5063,10 +6074,14 @@
             "x-mgm-codes": [
               "billing_disabled",
               "community_management_disabled",
+              "erpnext_disabled",
               "gui_action_refused",
               "gui_action_unavailable",
               "metering_disabled",
-              "operations_disabled"
+              "monitoring_disabled",
+              "notifying_disabled",
+              "operations_disabled",
+              "site_checks_disabled"
             ]
           },
           "413": {
@@ -5098,7 +6113,7 @@
             ]
           },
           "503": {
-            "description": "- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `community_management_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `gui_action_refused`: The action's own prepare refused it, for a reason other than not finding its record. The status and the message are the action's.\n- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.\n- `metering_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `operations_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `payments_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.",
+            "description": "- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `community_management_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `erpnext_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `gui_action_refused`: The action's own prepare refused it, for a reason other than not finding its record. The status and the message are the action's.\n- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.\n- `metering_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `monitoring_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `notifying_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `operations_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `payments_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `site_checks_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5109,11 +6124,15 @@
             "x-mgm-codes": [
               "billing_gate_unavailable",
               "community_management_gate_unavailable",
+              "erpnext_gate_unavailable",
               "gui_action_refused",
               "gui_unavailable",
               "metering_gate_unavailable",
+              "monitoring_gate_unavailable",
+              "notifying_gate_unavailable",
               "operations_gate_unavailable",
-              "payments_gate_unavailable"
+              "payments_gate_unavailable",
+              "site_checks_gate_unavailable"
             ]
           }
         },
@@ -5491,7 +6510,7 @@
             ]
           },
           "409": {
-            "description": "- `assistant_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
+            "description": "- `assistant_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `erpnext_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5502,6 +6521,7 @@
             "x-mgm-codes": [
               "assistant_disabled",
               "billing_disabled",
+              "erpnext_disabled",
               "gui_view_refused",
               "metering_disabled"
             ]
@@ -5537,7 +6557,7 @@
             ]
           },
           "503": {
-            "description": "- `assistant_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `tenant_app_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.",
+            "description": "- `assistant_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `erpnext_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `tenant_app_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5548,6 +6568,7 @@
             "x-mgm-codes": [
               "assistant_gate_unavailable",
               "billing_gate_unavailable",
+              "erpnext_gate_unavailable",
               "gui_unavailable",
               "gui_view_refused",
               "metering_gate_unavailable",
@@ -5739,6 +6760,310 @@
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/mgm/workers/pause": {
+      "post": {
+        "operationId": "postMgmWorkersPause",
+        "tags": [
+          "organization-directory"
+        ],
+        "summary": "Pause worker",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "job": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+                    "title": "Job",
+                    "description": "The job's name, as the workers view lists it."
+                  },
+                  "hours": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 24,
+                    "title": "Hours",
+                    "description": "How long the pause lasts, from 1 to 24 hours. It ends by itself then."
+                  }
+                },
+                "required": [
+                  "job",
+                  "hours"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "org.pause-worker",
+            "title": "Pause worker",
+            "plugin": "organization-directory",
+            "target": "org.worker",
+            "method": "POST",
+            "path": "/api/mgm/workers/pause",
+            "bind": {
+              "path": {},
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "job": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+                  "title": "Job",
+                  "description": "The job's name, as the workers view lists it."
+                },
+                "hours": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 24,
+                  "title": "Hours",
+                  "description": "How long the pause lasts, from 1 to 24 hours. It ends by itself then."
+                }
+              },
+              "required": [
+                "job",
+                "hours"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "any",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe",
+            "installation": "only"
+          }
+        ]
+      }
+    },
+    "/api/mgm/workers/resume": {
+      "post": {
+        "operationId": "postMgmWorkersResume",
+        "tags": [
+          "organization-directory"
+        ],
+        "summary": "Resume worker",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "job": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+                    "title": "Job",
+                    "description": "The job's name, as the workers view lists it."
+                  }
+                },
+                "required": [
+                  "job"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "org.resume-worker",
+            "title": "Resume worker",
+            "plugin": "organization-directory",
+            "target": "org.worker",
+            "method": "POST",
+            "path": "/api/mgm/workers/resume",
+            "bind": {
+              "path": {},
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "job": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+                  "title": "Job",
+                  "description": "The job's name, as the workers view lists it."
+                }
+              },
+              "required": [
+                "job"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "any",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe",
+            "installation": "only"
           }
         ]
       }
@@ -7298,6 +8623,11 @@
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
                     "title": "Day",
                     "description": "A finished day in the microgrid's time zone, as YYYY-MM-DD"
+                  },
+                  "assist": {
+                    "title": "Ask the assistant",
+                    "description": "Read and keep the day, then ask the assistant on the investigation's page instead of storing the standard result at once. Needs the assistant to be turned on for this organization.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -7430,6 +8760,11 @@
                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
                   "title": "Day",
                   "description": "A finished day in the microgrid's time zone, as YYYY-MM-DD"
+                },
+                "assist": {
+                  "title": "Ask the assistant",
+                  "description": "Read and keep the day, then ask the assistant on the investigation's page instead of storing the standard result at once. Needs the assistant to be turned on for this organization.",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -7437,7 +8772,7 @@
               ],
               "additionalProperties": false
             },
-            "inputVersion": 1,
+            "inputVersion": 2,
             "risk": "write",
             "confirm": "none",
             "humanOnly": true,
@@ -7446,6 +8781,214 @@
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "unsafe"
+          }
+        ]
+      }
+    },
+    "/api/microgrids/{id}/investigations/{operationId}/assist": {
+      "post": {
+        "operationId": "postMicrogridsIdInvestigationsOperationIdAssist",
+        "tags": [
+          "operations"
+        ],
+        "summary": "Ask the assistant",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the microgrid the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "microgrid"
+          },
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "description": "The id of the operations.operation the action is sent for.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "x-mgm-entity-kind": "operations.operation"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "The route reads an empty body as `{}`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirmation": {
+                    "type": "object",
+                    "properties": {
+                      "digest": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "acknowledged": {
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 64
+                        }
+                      },
+                      "typed": {
+                        "type": "string",
+                        "maxLength": 200
+                      }
+                    },
+                    "required": [
+                      "digest",
+                      "acknowledged"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `operations_assist_step_changed`: The route's own: what the person confirmed changed after prepare. Prepare the action again and confirm the new step; the route never takes the old one.\n- `operations_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "operations_assist_step_changed",
+              "operations_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `operations_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "operations_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "operations.assist-investigation",
+            "title": "Ask the assistant",
+            "plugin": "operations",
+            "target": "operations.operation",
+            "method": "POST",
+            "path": "/api/microgrids/[id]/investigations/[operationId]/assist",
+            "bind": {
+              "path": {
+                "id": "microgrid",
+                "operationId": "operations.operation"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "inputVersion": 2,
+            "risk": "external",
+            "confirm": "ceremony",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "any",
+            "prepareAgainOn": [
+              "operations_assist_step_changed"
+            ],
+            "prepareWithValues": false,
+            "repeat": "safe"
           }
         ]
       }
@@ -7795,6 +9338,402 @@
             "humanOnly": true,
             "targeted": false,
             "startsFrom": "any",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/microgrids/{id}/monitoring/rules": {
+      "put": {
+        "operationId": "putMicrogridsIdMonitoringRules",
+        "tags": [
+          "monitoring"
+        ],
+        "summary": "Set rule",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the microgrid the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "microgrid"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "detector": {
+                    "type": "string",
+                    "enum": [
+                      "gateway-offline",
+                      "grid-outage",
+                      "battery-charge",
+                      "battery-voltage",
+                      "meter-voltage"
+                    ],
+                    "title": "Condition",
+                    "description": "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low; battery-voltage: the battery pack's voltage is low while it is not charging; meter-voltage: the supply voltage at the tenants' meters is low"
+                  },
+                  "enabled": {
+                    "type": "boolean",
+                    "title": "Checked",
+                    "description": "Whether Monitoring checks this condition on this microgrid"
+                  },
+                  "confirmations": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 10,
+                    "title": "Checks in a row",
+                    "description": "How many checks in a row confirm that the condition began, or ended"
+                  },
+                  "quiet_minutes": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 1440,
+                    "title": "Quiet minutes",
+                    "description": "After an incident ends, how long before the same condition may open another"
+                  },
+                  "floor_v": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 400,
+                    "title": "Outage below (V)",
+                    "description": "Grid outage only: the grid is lost when every phase is below this voltage"
+                  },
+                  "restore_v": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 400,
+                    "title": "Back at (V)",
+                    "description": "Grid outage and meter voltage only: the grid is back when any phase is at or above this voltage, which is above the outage level; a meter is back when it reads at or above it, which is above the warn level; above 250 V, a site's supply may never reach it"
+                  },
+                  "warn_levels": {
+                    "maxItems": 5,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "level_pct": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 99,
+                          "title": "Warn at (%)",
+                          "description": "A charge at or under this warns"
+                        }
+                      },
+                      "required": [
+                        "level_pct"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "title": "Warn levels",
+                    "description": "Battery charge only: up to 5 levels, highest first, each above the reserve; with none, only the reserve is checked"
+                  },
+                  "reserve_pct": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 99,
+                    "title": "Reserve (%)",
+                    "description": "Battery charge only: a charge at or under this is critical; above the inverter's cut-off"
+                  },
+                  "cutoff_pct": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 98,
+                    "title": "Inverter cut-off (%)",
+                    "description": "Battery charge only: the charge at which the inverter shuts the site down"
+                  },
+                  "margin_pct": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20,
+                    "title": "Margin (%)",
+                    "description": "Battery charge only: an incident ends once the charge is this far above the highest level"
+                  },
+                  "warn_v": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 1000,
+                    "title": "Warn below (V)",
+                    "description": "Battery voltage and meter voltage only: a pack voltage below this while the battery is not charging warns; a meter voltage below this warns"
+                  },
+                  "critical_v": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 1000,
+                    "title": "Critical below (V)",
+                    "description": "Battery voltage and meter voltage only: a pack voltage below this while the battery is not charging is critical, below the warn level and above the cut-off; a meter voltage below this is critical, below the warn level and above 20 V"
+                  },
+                  "cutoff_v": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 1000,
+                    "title": "Inverter cut-off (V)",
+                    "description": "Battery voltage only: the pack voltage at which the inverter shuts the site down; a reading under half of it, or over twice the warn level, counts as no reading"
+                  }
+                },
+                "required": [
+                  "detector",
+                  "enabled",
+                  "confirmations",
+                  "quiet_minutes"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `monitoring_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "monitoring_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `monitoring_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "monitoring_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "monitoring.set-rule",
+            "title": "Set rule",
+            "plugin": "monitoring",
+            "target": "microgrid",
+            "method": "PUT",
+            "path": "/api/microgrids/[id]/monitoring/rules",
+            "bind": {
+              "path": {
+                "id": "microgrid"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "detector": {
+                  "type": "string",
+                  "enum": [
+                    "gateway-offline",
+                    "grid-outage",
+                    "battery-charge",
+                    "battery-voltage",
+                    "meter-voltage"
+                  ],
+                  "title": "Condition",
+                  "description": "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low; battery-voltage: the battery pack's voltage is low while it is not charging; meter-voltage: the supply voltage at the tenants' meters is low"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "title": "Checked",
+                  "description": "Whether Monitoring checks this condition on this microgrid"
+                },
+                "confirmations": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 10,
+                  "title": "Checks in a row",
+                  "description": "How many checks in a row confirm that the condition began, or ended"
+                },
+                "quiet_minutes": {
+                  "type": "integer",
+                  "minimum": 5,
+                  "maximum": 1440,
+                  "title": "Quiet minutes",
+                  "description": "After an incident ends, how long before the same condition may open another"
+                },
+                "floor_v": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 400,
+                  "title": "Outage below (V)",
+                  "description": "Grid outage only: the grid is lost when every phase is below this voltage"
+                },
+                "restore_v": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 400,
+                  "title": "Back at (V)",
+                  "description": "Grid outage and meter voltage only: the grid is back when any phase is at or above this voltage, which is above the outage level; a meter is back when it reads at or above it, which is above the warn level; above 250 V, a site's supply may never reach it"
+                },
+                "warn_levels": {
+                  "maxItems": 5,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "level_pct": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 99,
+                        "title": "Warn at (%)",
+                        "description": "A charge at or under this warns"
+                      }
+                    },
+                    "required": [
+                      "level_pct"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "title": "Warn levels",
+                  "description": "Battery charge only: up to 5 levels, highest first, each above the reserve; with none, only the reserve is checked"
+                },
+                "reserve_pct": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 99,
+                  "title": "Reserve (%)",
+                  "description": "Battery charge only: a charge at or under this is critical; above the inverter's cut-off"
+                },
+                "cutoff_pct": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 98,
+                  "title": "Inverter cut-off (%)",
+                  "description": "Battery charge only: the charge at which the inverter shuts the site down"
+                },
+                "margin_pct": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20,
+                  "title": "Margin (%)",
+                  "description": "Battery charge only: an incident ends once the charge is this far above the highest level"
+                },
+                "warn_v": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 1000,
+                  "title": "Warn below (V)",
+                  "description": "Battery voltage and meter voltage only: a pack voltage below this while the battery is not charging warns; a meter voltage below this warns"
+                },
+                "critical_v": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 1000,
+                  "title": "Critical below (V)",
+                  "description": "Battery voltage and meter voltage only: a pack voltage below this while the battery is not charging is critical, below the warn level and above the cut-off; a meter voltage below this is critical, below the warn level and above 20 V"
+                },
+                "cutoff_v": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 1000,
+                  "title": "Inverter cut-off (V)",
+                  "description": "Battery voltage only: the pack voltage at which the inverter shuts the site down; a reading under half of it, or over twice the warn level, counts as no reading"
+                }
+              },
+              "required": [
+                "detector",
+                "enabled",
+                "confirmations",
+                "quiet_minutes"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 3,
+            "risk": "write",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -9605,6 +11544,1786 @@
             "prepareAgainOn": [
               "version_conflict"
             ],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/organizations/{id}/erpnext/connection": {
+      "put": {
+        "operationId": "putOrganizationsIdErpnextConnection",
+        "tags": [
+          "erpnext"
+        ],
+        "summary": "Save the ERPNext connection",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the organization the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "base_url": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "title": "Address of the books",
+                    "description": "The https address you sign in to ERPNext at, such as https://books.example.com"
+                  },
+                  "company": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "title": "Company",
+                    "description": "The company in ERPNext the records go to, exactly as ERPNext names it"
+                  },
+                  "api_key": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "title": "API key",
+                    "description": "The API key of ERPNext's integration user for MGM"
+                  },
+                  "api_secret": {
+                    "title": "API secret",
+                    "description": "Leave blank to keep the saved one.",
+                    "writeOnly": true,
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "base_url",
+                  "company",
+                  "api_key"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `erpnext_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "erpnext_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `erpnext_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "erpnext_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "erpnext.save-connection",
+            "title": "Save the ERPNext connection",
+            "plugin": "erpnext",
+            "target": "organization",
+            "method": "PUT",
+            "path": "/api/organizations/[id]/erpnext/connection",
+            "bind": {
+              "path": {
+                "id": "organization"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "base_url": {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "title": "Address of the books",
+                  "description": "The https address you sign in to ERPNext at, such as https://books.example.com"
+                },
+                "company": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "title": "Company",
+                  "description": "The company in ERPNext the records go to, exactly as ERPNext names it"
+                },
+                "api_key": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "title": "API key",
+                  "description": "The API key of ERPNext's integration user for MGM"
+                },
+                "api_secret": {
+                  "title": "API secret",
+                  "description": "Leave blank to keep the saved one.",
+                  "writeOnly": true,
+                  "type": "string",
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "base_url",
+                "company",
+                "api_key"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "none",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "any",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "unsafe"
+          }
+        ]
+      }
+    },
+    "/api/organizations/{id}/erpnext/mapping": {
+      "put": {
+        "operationId": "putOrganizationsIdErpnextMapping",
+        "tags": [
+          "erpnext"
+        ],
+        "summary": "Save the ERPNext account mapping",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the organization the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "receivable_account": {
+                    "type": "string",
+                    "maxLength": 140,
+                    "title": "Receivable account",
+                    "description": "The account a bill is owed in: an account of type Receivable of the company"
+                  },
+                  "income_account": {
+                    "type": "string",
+                    "maxLength": 140,
+                    "title": "Income account",
+                    "description": "The account a bill's energy and service charge are income in: an Income account of the company"
+                  },
+                  "tax_account": {
+                    "title": "Tax account",
+                    "description": "The account a bill's tax goes to: a Tax or Chargeable account of the company. Blank for none; a bill with tax is then held",
+                    "type": "string",
+                    "maxLength": 140
+                  },
+                  "energy_item": {
+                    "type": "string",
+                    "maxLength": 140,
+                    "title": "Energy item",
+                    "description": "The item a tier's energy is sold as, unless a tier has its own: a sales item that is not kept in stock, sold in kWh"
+                  },
+                  "service_charge_item": {
+                    "title": "Service charge item",
+                    "description": "The item of a bill's service charge: a sales item that is not kept in stock. Blank for none; a bill with a service charge is then held",
+                    "type": "string",
+                    "maxLength": 140
+                  },
+                  "line_shape": {
+                    "type": "string",
+                    "enum": [
+                      "quantity",
+                      "amount"
+                    ],
+                    "title": "Tier lines",
+                    "description": "quantity: each tier's kWh at its rate, and a bill whose books' total then differs is held; amount: each tier's amount as MGM calculated it, the kWh in its description"
+                  },
+                  "customer_group": {
+                    "title": "Customer group",
+                    "description": "The group of the customers MGM creates: a customer group that is not a group of groups. Blank for the books' default",
+                    "type": "string",
+                    "maxLength": 140
+                  },
+                  "territory": {
+                    "title": "Territory",
+                    "description": "The territory of the customers MGM creates: one that is not a group. Blank for the books' default",
+                    "type": "string",
+                    "maxLength": 140
+                  },
+                  "customer_contact": {
+                    "title": "Send contact details",
+                    "description": "Whether a customer's email and phone go to the books with their name. Off unless turned on",
+                    "type": "boolean"
+                  },
+                  "cost_centers": {
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "microgrid_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                          "title": "Microgrid"
+                        },
+                        "cost_center": {
+                          "type": "string",
+                          "maxLength": 140,
+                          "title": "Cost centre",
+                          "description": "A cost centre of the company that is not a group"
+                        }
+                      },
+                      "required": [
+                        "microgrid_id",
+                        "cost_center"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "title": "Cost centres",
+                    "description": "Each microgrid's cost centre, one each. A bill on a microgrid with none is held"
+                  },
+                  "tier_items": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "tier": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 20,
+                          "title": "Tier",
+                          "description": "Its position in the tariff: 1 is the first tier"
+                        },
+                        "item": {
+                          "type": "string",
+                          "maxLength": 140,
+                          "title": "Item",
+                          "description": "A sales item that is not kept in stock, sold in kWh"
+                        }
+                      },
+                      "required": [
+                        "tier",
+                        "item"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "title": "Tier items",
+                    "description": "A tier's own item, where it is not the energy item. Adding or removing a tier moves which item a later tier takes"
+                  }
+                },
+                "required": [
+                  "receivable_account",
+                  "income_account",
+                  "energy_item",
+                  "line_shape",
+                  "cost_centers",
+                  "tier_items"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `erpnext_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "erpnext_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `erpnext_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "erpnext_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "erpnext.save-mapping",
+            "title": "Save the ERPNext account mapping",
+            "plugin": "erpnext",
+            "target": "organization",
+            "method": "PUT",
+            "path": "/api/organizations/[id]/erpnext/mapping",
+            "bind": {
+              "path": {
+                "id": "organization"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "receivable_account": {
+                  "type": "string",
+                  "maxLength": 140,
+                  "title": "Receivable account",
+                  "description": "The account a bill is owed in: an account of type Receivable of the company"
+                },
+                "income_account": {
+                  "type": "string",
+                  "maxLength": 140,
+                  "title": "Income account",
+                  "description": "The account a bill's energy and service charge are income in: an Income account of the company"
+                },
+                "tax_account": {
+                  "title": "Tax account",
+                  "description": "The account a bill's tax goes to: a Tax or Chargeable account of the company. Blank for none; a bill with tax is then held",
+                  "type": "string",
+                  "maxLength": 140
+                },
+                "energy_item": {
+                  "type": "string",
+                  "maxLength": 140,
+                  "title": "Energy item",
+                  "description": "The item a tier's energy is sold as, unless a tier has its own: a sales item that is not kept in stock, sold in kWh"
+                },
+                "service_charge_item": {
+                  "title": "Service charge item",
+                  "description": "The item of a bill's service charge: a sales item that is not kept in stock. Blank for none; a bill with a service charge is then held",
+                  "type": "string",
+                  "maxLength": 140
+                },
+                "line_shape": {
+                  "type": "string",
+                  "enum": [
+                    "quantity",
+                    "amount"
+                  ],
+                  "title": "Tier lines",
+                  "description": "quantity: each tier's kWh at its rate, and a bill whose books' total then differs is held; amount: each tier's amount as MGM calculated it, the kWh in its description"
+                },
+                "customer_group": {
+                  "title": "Customer group",
+                  "description": "The group of the customers MGM creates: a customer group that is not a group of groups. Blank for the books' default",
+                  "type": "string",
+                  "maxLength": 140
+                },
+                "territory": {
+                  "title": "Territory",
+                  "description": "The territory of the customers MGM creates: one that is not a group. Blank for the books' default",
+                  "type": "string",
+                  "maxLength": 140
+                },
+                "customer_contact": {
+                  "title": "Send contact details",
+                  "description": "Whether a customer's email and phone go to the books with their name. Off unless turned on",
+                  "type": "boolean"
+                },
+                "cost_centers": {
+                  "maxItems": 500,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "microgrid_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                        "title": "Microgrid"
+                      },
+                      "cost_center": {
+                        "type": "string",
+                        "maxLength": 140,
+                        "title": "Cost centre",
+                        "description": "A cost centre of the company that is not a group"
+                      }
+                    },
+                    "required": [
+                      "microgrid_id",
+                      "cost_center"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "title": "Cost centres",
+                  "description": "Each microgrid's cost centre, one each. A bill on a microgrid with none is held"
+                },
+                "tier_items": {
+                  "maxItems": 20,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "tier": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 20,
+                        "title": "Tier",
+                        "description": "Its position in the tariff: 1 is the first tier"
+                      },
+                      "item": {
+                        "type": "string",
+                        "maxLength": 140,
+                        "title": "Item",
+                        "description": "A sales item that is not kept in stock, sold in kWh"
+                      }
+                    },
+                    "required": [
+                      "tier",
+                      "item"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "title": "Tier items",
+                  "description": "A tier's own item, where it is not the energy item. Adding or removing a tier moves which item a later tier takes"
+                }
+              },
+              "required": [
+                "receivable_account",
+                "income_account",
+                "energy_item",
+                "line_shape",
+                "cost_centers",
+                "tier_items"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "none",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "view",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/organizations/{id}/erpnext/postings/{postingId}/retry": {
+      "post": {
+        "operationId": "postOrganizationsIdErpnextPostingsPostingIdRetry",
+        "tags": [
+          "erpnext"
+        ],
+        "summary": "Retry now",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the organization the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "organization"
+          },
+          {
+            "name": "postingId",
+            "in": "path",
+            "required": true,
+            "description": "The id of the erpnext.posting the action is sent for.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "x-mgm-entity-kind": "erpnext.posting"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `erpnext_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "erpnext_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `erpnext_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "erpnext_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "erpnext.retry-posting",
+            "title": "Retry now",
+            "plugin": "erpnext",
+            "target": "erpnext.posting",
+            "method": "POST",
+            "path": "/api/organizations/[id]/erpnext/postings/[postingId]/retry",
+            "bind": {
+              "path": {
+                "id": "organization",
+                "postingId": "erpnext.posting"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "any",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/organizations/{id}/erpnext/selection": {
+      "put": {
+        "operationId": "putOrganizationsIdErpnextSelection",
+        "tags": [
+          "erpnext"
+        ],
+        "summary": "Choose what MGM records in ERPNext",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the organization the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "customers_mode": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "on"
+                    ],
+                    "title": "Customers",
+                    "description": "on: MGM records the tenants of bills issued since the cut-over date as customers in ERPNext. Needs a cut-over date"
+                  },
+                  "invoices_mode": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "draft"
+                    ],
+                    "title": "Invoices",
+                    "description": "draft: MGM records each bill issued since the cut-over date as a draft sales invoice, which a person submits in ERPNext. Needs customers on, a cut-over date and a saved mapping"
+                  },
+                  "cutover_date": {
+                    "title": "Cut-over date",
+                    "description": "Bills issued on or after this day are recorded; none before it. Needed while customers or invoices are on; blank only with both off",
+                    "type": "string",
+                    "format": "date",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                  }
+                },
+                "required": [
+                  "customers_mode",
+                  "invoices_mode"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `erpnext_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "erpnext_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `erpnext_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "erpnext_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "erpnext.save-selection",
+            "title": "Choose what MGM records in ERPNext",
+            "plugin": "erpnext",
+            "target": "organization",
+            "method": "PUT",
+            "path": "/api/organizations/[id]/erpnext/selection",
+            "bind": {
+              "path": {
+                "id": "organization"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "customers_mode": {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "on"
+                  ],
+                  "title": "Customers",
+                  "description": "on: MGM records the tenants of bills issued since the cut-over date as customers in ERPNext. Needs a cut-over date"
+                },
+                "invoices_mode": {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "draft"
+                  ],
+                  "title": "Invoices",
+                  "description": "draft: MGM records each bill issued since the cut-over date as a draft sales invoice, which a person submits in ERPNext. Needs customers on, a cut-over date and a saved mapping"
+                },
+                "cutover_date": {
+                  "title": "Cut-over date",
+                  "description": "Bills issued on or after this day are recorded; none before it. Needed while customers or invoices are on; blank only with both off",
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                }
+              },
+              "required": [
+                "customers_mode",
+                "invoices_mode"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "view",
+            "prepareAgainOn": [],
+            "prepareWithValues": true,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/organizations/{id}/erpnext/test": {
+      "post": {
+        "operationId": "postOrganizationsIdErpnextTest",
+        "tags": [
+          "erpnext"
+        ],
+        "summary": "Test the ERPNext connection",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the organization the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `erpnext_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "erpnext_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `erpnext_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "erpnext_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "erpnext.test-connection",
+            "title": "Test the ERPNext connection",
+            "plugin": "erpnext",
+            "target": "organization",
+            "method": "POST",
+            "path": "/api/organizations/[id]/erpnext/test",
+            "bind": {
+              "path": {
+                "id": "organization"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "none",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "any",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "unsafe"
+          }
+        ]
+      }
+    },
+    "/api/organizations/{id}/notifying/subscribe": {
+      "post": {
+        "operationId": "postOrganizationsIdNotifyingSubscribe",
+        "tags": [
+          "notifying"
+        ],
+        "summary": "Subscribe",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the organization the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "topic": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]*\\.[a-z][a-z0-9-]*$",
+                    "title": "Topic",
+                    "description": "The notice topic, as the subscriptions page names it"
+                  },
+                  "channel": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                    "title": "Channel",
+                    "description": "How the notices reach you, such as email"
+                  },
+                  "minimum_severity": {
+                    "type": "string",
+                    "enum": [
+                      "info",
+                      "warn",
+                      "critical"
+                    ],
+                    "title": "From",
+                    "description": "The lowest severity you are told of: info (everything), warn (the site is coping) or critical (someone must act)"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "channel",
+                  "minimum_severity"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `notifying_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "notifying_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `notifying_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "notifying_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "notifying.subscribe",
+            "title": "Subscribe",
+            "plugin": "notifying",
+            "target": "organization",
+            "method": "POST",
+            "path": "/api/organizations/[id]/notifying/subscribe",
+            "bind": {
+              "path": {
+                "id": "organization"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "topic": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]*\\.[a-z][a-z0-9-]*$",
+                  "title": "Topic",
+                  "description": "The notice topic, as the subscriptions page names it"
+                },
+                "channel": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                  "title": "Channel",
+                  "description": "How the notices reach you, such as email"
+                },
+                "minimum_severity": {
+                  "type": "string",
+                  "enum": [
+                    "info",
+                    "warn",
+                    "critical"
+                  ],
+                  "title": "From",
+                  "description": "The lowest severity you are told of: info (everything), warn (the site is coping) or critical (someone must act)"
+                }
+              },
+              "required": [
+                "topic",
+                "channel",
+                "minimum_severity"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "none",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "view",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/organizations/{id}/notifying/test-send": {
+      "post": {
+        "operationId": "postOrganizationsIdNotifyingTestSend",
+        "tags": [
+          "notifying"
+        ],
+        "summary": "Send me a test notice",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the organization the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `notifying_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "notifying_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `notifying_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "notifying_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "notifying.send-test",
+            "title": "Send me a test notice",
+            "plugin": "notifying",
+            "target": "organization",
+            "method": "POST",
+            "path": "/api/organizations/[id]/notifying/test-send",
+            "bind": {
+              "path": {
+                "id": "organization"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "external",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "any",
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "unsafe"
+          }
+        ]
+      }
+    },
+    "/api/organizations/{id}/notifying/unsubscribe": {
+      "post": {
+        "operationId": "postOrganizationsIdNotifyingUnsubscribe",
+        "tags": [
+          "notifying"
+        ],
+        "summary": "Unsubscribe",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the organization the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "topic": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]*\\.[a-z][a-z0-9-]*$",
+                    "title": "Topic",
+                    "description": "The notice topic, as the subscriptions page names it"
+                  },
+                  "channel": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                    "title": "Channel",
+                    "description": "How the notices reach you, such as email"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "channel"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `notifying_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "notifying_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `notifying_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "notifying_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "notifying.unsubscribe",
+            "title": "Unsubscribe",
+            "plugin": "notifying",
+            "target": "organization",
+            "method": "POST",
+            "path": "/api/organizations/[id]/notifying/unsubscribe",
+            "bind": {
+              "path": {
+                "id": "organization"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "topic": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]*\\.[a-z][a-z0-9-]*$",
+                  "title": "Topic",
+                  "description": "The notice topic, as the subscriptions page names it"
+                },
+                "channel": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                  "title": "Channel",
+                  "description": "How the notices reach you, such as email"
+                }
+              },
+              "required": [
+                "topic",
+                "channel"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "startsFrom": "view",
+            "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
           }
@@ -11537,6 +15256,18 @@
                     ],
                     "title": "Account number"
                   },
+                  "tax_id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 40
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Tax number"
+                  },
                   "meter_serial": {
                     "anyOf": [
                       {
@@ -11778,6 +15509,18 @@
                   ],
                   "title": "Account number"
                 },
+                "tax_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Tax number"
+                },
                 "meter_serial": {
                   "anyOf": [
                     {
@@ -11812,7 +15555,7 @@
               },
               "additionalProperties": false
             },
-            "inputVersion": 1,
+            "inputVersion": 2,
             "risk": "write",
             "confirm": "none",
             "humanOnly": true,
@@ -15627,7 +19370,11 @@
               "pesapal",
               "tenant-app",
               "operations",
-              "assistant"
+              "assistant",
+              "notifying",
+              "monitoring",
+              "erpnext",
+              "site-checks"
             ]
           },
           "target": {
@@ -18990,6 +22737,26 @@
       "meaning": "A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to."
     },
     {
+      "code": "erpnext_disabled",
+      "status": [
+        409
+      ],
+      "reasons": [
+        "enabled"
+      ],
+      "meaning": "The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins."
+    },
+    {
+      "code": "erpnext_gate_unavailable",
+      "status": [
+        503
+      ],
+      "reasons": [
+        "healthy"
+      ],
+      "meaning": "Whether the plugin is on could not be read, so nothing was done. Try again."
+    },
+    {
       "code": "gui_action_refused",
       "status": [
         403,
@@ -19177,6 +22944,53 @@
       "meaning": "Whether the plugin is on could not be read, so nothing was done. Try again."
     },
     {
+      "code": "monitoring_disabled",
+      "status": [
+        409
+      ],
+      "reasons": [
+        "enabled"
+      ],
+      "meaning": "The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins."
+    },
+    {
+      "code": "monitoring_gate_unavailable",
+      "status": [
+        503
+      ],
+      "reasons": [
+        "healthy"
+      ],
+      "meaning": "Whether the plugin is on could not be read, so nothing was done. Try again."
+    },
+    {
+      "code": "notifying_disabled",
+      "status": [
+        409
+      ],
+      "reasons": [
+        "enabled"
+      ],
+      "meaning": "The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins."
+    },
+    {
+      "code": "notifying_gate_unavailable",
+      "status": [
+        503
+      ],
+      "reasons": [
+        "healthy"
+      ],
+      "meaning": "Whether the plugin is on could not be read, so nothing was done. Try again."
+    },
+    {
+      "code": "operations_assist_step_changed",
+      "status": [
+        409
+      ],
+      "meaning": "The route's own: what the person confirmed changed after prepare. Prepare the action again and confirm the new step; the route never takes the old one."
+    },
+    {
       "code": "operations_disabled",
       "status": [
         409
@@ -19198,6 +23012,26 @@
     },
     {
       "code": "payments_gate_unavailable",
+      "status": [
+        503
+      ],
+      "reasons": [
+        "healthy"
+      ],
+      "meaning": "Whether the plugin is on could not be read, so nothing was done. Try again."
+    },
+    {
+      "code": "site_checks_disabled",
+      "status": [
+        409
+      ],
+      "reasons": [
+        "enabled"
+      ],
+      "meaning": "The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins."
+    },
+    {
+      "code": "site_checks_gate_unavailable",
       "status": [
         503
       ],

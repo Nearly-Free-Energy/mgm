@@ -103,19 +103,19 @@ export default async function CommunitiesPage({
                 <AddEntityButton
                   entity="community"
                   parentOrgId={orgId!}
-                  label="+ Add the first Community"
+                  label="+ Add the first community"
                 />
               ) : orgs.length === 1 ? (
                 <AddEntityButton
                   entity="community"
                   parentOrgId={orgs[0].id}
-                  label="+ Add the first Community"
+                  label="+ Add the first community"
                 />
               ) : (
                 <AddEntityButton
                   entity="community"
                   availableOrgs={orgs}
-                  label="+ Add the first Community"
+                  label="+ Add the first community"
                 />
               )}
             </>

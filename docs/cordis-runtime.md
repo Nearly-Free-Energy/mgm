@@ -15,17 +15,24 @@ loads the platform plugins into it:
 | `mgm-gate` | `mgmGate` — organization resolution + per-org plugin enablement | `mgmCatalog` |
 | `mgm-surface` | `mgmSurface` — capability GUI contributions and installed GUI metadata, checked when they register (`src/lib/gui/host/server/surface-registry.ts`) | `mgmCatalog` |
 | `<gui name>` | installs a compiled-in GUI's metadata (`src/gui/meta.ts`, `guiInstallPlugin`) | `mgmSurface` |
-| `<capability>-surface` | contributes a capability's GUI navigation, and later its views and actions (`src/lib/<capability>/surface-plugin.ts`, contributing `src/lib/<capability>/surface.ts`), one plugin each for `organization-directory`, `community-management`, `metering`, `billing`, `payments` and `tenant-app` | `mgmSurface` |
+| `<capability>-surface` | contributes a capability's GUI navigation, and later its views and actions (`src/lib/<capability>/surface-plugin.ts`, contributing `src/lib/<capability>/surface.ts`), one plugin each for `organization-directory`, `community-management`, `metering`, `billing`, `payments`, `tenant-app`, `operations`, `notifying` and `monitoring` | `mgmSurface` |
 | `metering-providers` | `meteringProviders` — registry of metering provider factories | — |
 | `openems-metering` | registers the `openems` factory | `meteringProviders` |
 | `fixture-metering` | registers the `synthetic` factory (site samples and per-meter energy series), only while `MGM_METERING_FIXTURES` is on (`src/lib/metering/fixture/plugin.ts`) | `meteringProviders` |
-| `payment-providers` | `paymentProviders` — registry of payment provider factories | — |
-| `pesapal` | registers the `pesapal` factory | `paymentProviders` |
+| `payment-providers` | `paymentProviderRegistry` — registry of payment provider factories | — |
+| `pesapal` | registers the `pesapal` factory | `paymentProviderRegistry` |
 | `mail-transports` | `mailTransports` — registry of mail transport factories, keyed by the settings' kind (RFC #186) | — |
 | `smtp` | registers the `smtp` factory (`src/lib/email/smtp/`) | `mailTransports` |
+| `notice-topics` | `noticeTopics` — registry of notice topics (`src/lib/notifying/topics.ts`, RFC #454 § 4.6); a root service, filled by producers' platform plugins; Monitoring's registers `monitoring.incident` (MON 5, `src/lib/monitoring/incident-topic.ts`). A topic gives its id, producing plugin, title (a short noun phrase, fixed copy, 1 to 60 characters, that the subscriptions page and the `notifying.delivery` watcher show), audience, events, the shape of its facts and labels, and its renderer. It refuses a topic whose audience is not `staff`, whose id is not namespaced by its producer's alias or that has no title of 1 to 60 characters, which stops the root build. `src/lib/notifying/__tests__/registries.test.ts` fails while its ids and the topic CHECKs of the newest migration differ | — |
+| `notice-channels` | `noticeChannels` — registry of notice channels (`src/lib/notifying/channels.ts`, RFC #454 § 4.7); a root service. The same test compares its ids with the channel CHECKs | — |
+| `notifying-platform` | registers the `email` channel, which sends through core `sendNotice` with the root's `mailTransports` (`src/lib/notifying/email-channel.ts`); Notifying's surface contribution is `notifying-surface`'s (NTF 3, #470) | `noticeChannels`, `mailTransports` |
+| `monitoring-detectors` | `monitoringDetectors` — registry of Monitoring's detectors (`src/lib/monitoring/registry.ts`, RFC #454 § 4.2); a root service, not a request one | — |
+| `monitoring-platform` | registers the bundled detectors and the `monitoring.incident` topic (`src/lib/monitoring/platform-plugin.ts`) | `monitoringDetectors`, `noticeTopics` |
+| `model-providers` | `modelProviders` — registry of model providers (`src/lib/assistant/model/providers.ts`); a root service, not a request one, and empty until a provider registers | — |
+| `anthropic-model` | registers the `anthropic` provider only while `MGM_ANTHROPIC_API_KEY` is set and usable and `MGM_ANTHROPIC_MODEL` (default `claude-sonnet-5-5`) is a usable model name (`src/lib/assistant-models/anthropic-plugin.ts`); the provider carries its model and the run identity a run record names it by, the credential is held in an opaque `ModelCredential` that only the Messages API adapter reads, and registration makes no network call. The assisted step's harness is built from this registry (`src/lib/operations/assisted-model.ts`): the provider's while one is registered, the scripted double while none is | `modelProviders` |
 | `community-management`, `metering`, `billing`, `billing-review`, `payments`, `tenant-app` | capability *plugins* (loaded per request, see below) | `mgmRequest` + the platform services they need |
 
-Platform plugins hold no request data, credentials, or database clients.
+Platform plugins hold no request data, organization credentials, or database clients. The one credential one holds is the installation's own model key (`anthropic-model`, from the server's environment, kept in an opaque `ModelCredential` that prints as a placeholder); if a platform plugin comes to hold an organization's credential, revisit this.
 A mail transport is built for one send from settings its caller has already
 authorized and decrypted (an organization's email sender, read by
 `PUT /api/organizations/[id]/email-sender` after its access check); the
@@ -114,6 +121,8 @@ its composer does not:
 | `composeCommunityManagement`, `composeMetering` | yes (`authorizeOrganization`) | yes: `409`, or `503` when plugin state cannot be read |
 | `composeBilling` | yes | yes: `409`, or `503` when plugin state cannot be read |
 | `composeOperations` | yes | yes, reads included: `409 operations_disabled`, or `503` when plugin state cannot be read |
+| `composeNotifying`, `composeMonitoring` | yes | yes, reads included: `409`, or `503` when plugin state cannot be read |
+| `composeErpnext` | yes | yes: `409 erpnext_disabled`, or `503` when plugin state cannot be read |
 | `composePayments` | yes | new checkouts only, in the Payments capability (see "Payments" below) |
 | `composePaymentsPublic` | no — no user session; see below | new checkouts only, in the Payments capability |
 | `composeBillingReview` | no | no |
@@ -193,13 +202,113 @@ the composers whose call gates a write route, and a write route never composes
 it. The investigation views' loaders use it and nothing else
 (`surface/__tests__/loaders.test.ts` mocks the module with that one export).
 
+`composeNotifying` (`src/lib/notifying/compose.ts`, #468, RFC #454 § 3.2) is
+built the same way: `authorizeOrganization`, then `isPluginEnabledForOrg`
+(`409 notifying_disabled`, `503 notifying_gate_unavailable`), then one scope
+in which `NotifyingPlugin` loads after `requireOrganizationAudience` and
+provides `notifyingScope` and `notifying` (both in `REQUEST_SERVICES`; in a
+worker scope of the `notifying-deliver` job it provides `notifyingDelivery`
+instead, also in that list). It is
+in `COMPOSERS`. The capability reads the caller's own subscriptions under
+their own-rows policy and calls `fn_notifying_subscribe`,
+`fn_notifying_unsubscribe`, `fn_notifying_health` and
+`fn_notifying_source_counts` with the caller's own client, re-reading the
+plugin's state before each write; none of those functions is granted to the
+service role. The two reads ask no plugin in the database, so a reader that
+must work while Notifying is off (Monitoring's incident page, MON 6, #473) calls
+`fn_notifying_source_counts` with the person's own client rather than
+composing. `composeNotifyingReader` (NTF 3, #470) is Notifying's reader
+composer, built as `composeOperationsReader` is: `authorizeOrganization`, no
+gate, no scope, and only the two reads that ask no plugin
+(`listOwnSubscriptions` and `health`, `NotifyingReaderContract`), so the
+subscriptions page lists a person's subscriptions while Notifying is off and
+the `notifying.delivery` watcher reads delivery health; it is kept out of
+`COMPOSERS` for the same reason. The test send's route composes
+`composeNotifying` and claims the send through the capability
+(`claimTestSend`, `fn_notifying_test_send`) before it creates the service
+client the email channel sends with. Notifying's plugin loads into one
+worker scope, the `notifying-deliver` job's (NTF 2, #469), by name, and
+provides there only `notifyingDelivery`.
+
+`composeMonitoring` (`src/lib/monitoring/compose.ts`, #471, RFC #454 § 3.1)
+is built the same way: `authorizeOrganization`, then `isPluginEnabledForOrg`
+(`409 monitoring_disabled`, `503 monitoring_gate_unavailable`), then one
+scope in which `MonitoringPlugin` loads after `requireOrganizationAudience`
+and provides `monitoringScope` and `monitoring` (both in `REQUEST_SERVICES`).
+It is in `COMPOSERS`. The capability reads a microgrid's rules and incidents
+under their `FOR SELECT` policies, checks each microgrid or incident against
+the request's organization, and calls `fn_monitoring_set_rule` and
+`fn_monitoring_health` with the caller's own client, re-reading the plugin's
+state before the write and holding a rule's params to the detector's own
+`checkParams` first; neither function is granted to the service role.
+`composeMonitoringReader` is to it what `composeOperationsReader` is to
+`composeOperations`: it runs `authorizeOrganization`, asks no gate, loads no
+scope, and hands out only `listIncidents`, `getIncident`, `listOpenIncidents`
+(the organization's open incidents, critical first) and `health`
+(`fn_monitoring_health`'s times, which ask no plugin)
+(`MonitoringReaderContract`), so stored incidents, and when each microgrid
+was last checked, stay readable while Monitoring is off; it is not in
+`COMPOSERS`. `MonitoringPlugin` also loads, by name, into the
+`monitoring-evaluate` job's worker scope (MON 5, #472), where it provides
+`monitoringWorker` (the job's two per-microgrid steps, in
+`REQUEST_SERVICES`) and not the capability, which needs a person. Both
+composers take the detectors from the root's `monitoringDetectors`.
+
+`composeErpnext` (`src/lib/erpnext/compose.ts`, RFC #494 § 4.3, § 14
+amendment 10) is built the same way: `authorizeOrganization`, then
+`isPluginEnabledForOrg` (`409 erpnext_disabled`, `503
+erpnext_gate_unavailable`), then one scope in which `ErpnextPlugin` loads
+after `requireOrganizationAudience` and provides `erpnextScope` and
+`erpnext` (both in `REQUEST_SERVICES`). It is in `COMPOSERS`. Only after
+those checks does it make the service store
+(`src/lib/erpnext/infrastructure/connection-secret.ts`, the plugin's only
+reach for the service role), which builds its client on its first call. The
+capability saves a connection with `fn_erpnext_save_connection` on the
+caller's own client, and tests one by reading it on the caller's own client,
+decrypting its secret on the service role with
+`fn_erpnext_connection_secret` bound to the version, address and key it
+read, calling the books, and recording the result with
+`fn_erpnext_connection_verified`, the caller as `_actor`; it re-reads the
+plugin's state before either. Its GUI contribution
+(`src/lib/erpnext/surface.ts`, registered by `ErpnextSurfacePlugin`) is two
+actions and no view yet: `erpnext.save-connection` (`PUT
+/api/organizations/[id]/erpnext/connection`) and `erpnext.test-connection`
+(`POST /api/organizations/[id]/erpnext/test`), both composing
+`composeErpnext`, and `erpnext.save-mapping`. `ErpnextPlugin` also loads, by
+name, into the `erpnext-sync` job's worker scope (RFC #494 § 4.4,
+migration `20261215100000`), where it provides `erpnextSync` (the job's
+steps bound to the scope's organization, `src/lib/erpnext/sync.ts`, in
+`REQUEST_SERVICES`) and not the capability, which needs a person; billing
+and community management load into the same scope by the job's name and
+provide only their readers, `issuedInvoices` and `customerAccounts`. Both
+also provide their readers into every organization's request, on the
+person's own client, community management with a third,
+`organizationMicrogrids` (each microgrid's id and name, with their count),
+and with `contractsOnly` they provide nothing else, no capability and no
+scope service; the ERPNext pages' composers load them so (RFC #494 § 3.2,
+ADR-012 D22).
+
+Monitoring's GUI contribution (`src/lib/monitoring/surface.ts`, registered by
+`MonitoringSurfacePlugin`, MON 6, #473) is the `monitoring.incidents` list,
+attached to a microgrid as a tab, the `monitoring.incident` view at
+`/microgrids/[id]/incidents/[incidentId]` (the plugin's own entity kind,
+`monitoring.incident`, resolved through `incidentOrganization`), both read
+through `composeMonitoringReader`, and the `monitoring.rules` view at
+`/microgrids/[id]/setup/monitoring`, read through `composeMonitoring`; the
+`monitoring.incidents` and `monitoring.checking` watchers, from stored rows
+only; and the `monitoring.set-rule` action, `PUT
+/api/microgrids/[id]/monitoring/rules`, which composes `composeMonitoring`.
+The incident page counts its notices with `fn_notifying_source_counts`, the
+one Notifying function Monitoring's code names, with the person's own
+client.
+
 The operations plugin's GUI contribution (`src/lib/operations/surface.ts`,
 registered by `OperationsSurfacePlugin`, #133 A2-13) is the first consumer: the
 `operations.investigations` list, attached to a microgrid as a tab, and the
 `operations.investigation` view at
 `/microgrids/[id]/investigations/[operationId]`, both read from the database
 through the reader composer (so they load while the plugin is off, under the
-gate's notice, with their actions disabled), and three actions on three routes,
+gate's notice, with their actions disabled), and four actions on four routes,
 `operations.start-investigation` (`POST /api/microgrids/[id]/investigations`,
 repeat "unsafe": the create function takes no request key, so a second send
 makes a second running investigation, bounded at 10 per microgrid) and
@@ -208,12 +317,67 @@ makes a second running investigation, bounded at 10 per microgrid) and
 capturing when nothing is stored and by writing the result from what is, never
 making a second record when one exists, and a second send after it completes
 the investigation is refused) and `operations.cancel-investigation`
-(`POST …/[operationId]/cancel`, repeat "safe"). All three routes compose
-`composeOperations`, so the gate refuses them while the plugin is off (409). Starting runs `startInvestigation`
+(`POST …/[operationId]/cancel`, repeat "safe") and
+`operations.assist-investigation` (`POST …/[operationId]/assist`, repeat
+"safe", #133 A3-8: the assistant's one run of a running investigation, below).
+All four routes compose `composeOperations`, so the gate refuses them while the
+plugin is off (409). Starting runs `startInvestigation`
 (`src/lib/operations/start.ts`): create, capture through metering's
 `captureSiteDay`, the investigator, the result, each through the capability,
 and records a failure as the evidence document says; `continueInvestigation`
-runs the steps after the creation from what the database holds. The investigation
+runs the steps after the creation from what the database holds. A start with
+`assist: true` (the start action's input version 2) asks the assistant plugin's
+gate first (409 `assistant_disabled`, nothing created) and stops after the
+capture (`stopAfterCapture`): the day is kept, no result is written and the
+investigation runs, for the assist route. The assist route is human only: an
+agent client is refused (403 `operations_agent_refused`, and by middleware, since
+`AGENT_ROUTES` stays four GETs). It sets a `maxDuration` of 300 s,
+the host's limit the run record's stale margin is built on (the pay route and
+the worker routes set their own); the loop's own limit
+is 120 s. Its order is the access and the operations gate (`composeOperations`),
+then the assistant plugin's gate (`assistedStep`,
+`src/lib/operations/assisted-compose.ts`), the investigation checked against the
+path's microgrid, the capture when nothing is stored, the run reserved in the
+database (`fn_operation_agent_run_reserve`: one per investigation, a cap per
+organization per day), the scripted double through `hostReadPort` over the
+person's own session with the investigation projection
+(`assisted-projection.ts`, `snapshotFromRows` per record), the gate asked again
+before every model call and before the write, and the proposal written through
+`writeResult`, which the database checks for form and citations; the run is ended
+with its figures and closed trace whatever happens
+(`fn_operation_agent_run_finish`). Any stop leaves the investigation running
+(200 `outcome: "stopped"`): Continue stores the standard result, Cancel ends it.
+The page shows the run (A3-10, below). The harness is the model provider's
+while one is registered (only while the installation's key and model are set)
+and the scripted double, which reaches no model, while none is
+(`src/lib/operations/assisted-model.ts`); the action is a ceremony whose route
+requires the digest of the step it showed (#411). The page offers Ask the assistant only while
+the assistant plugin is on (`assistant-state.ts`), the investigation has no run
+and the organization's cap of runs in 24 hours has room, and says of a running
+investigation with a record and no result that the assistant may not have been
+asked yet, may be running or may have stopped; the section below says which the
+run record knows. The run is its own view, `operations.investigation-run`
+(`/microgrids/[id]/investigations/[operationId]/run`, attached as a section
+under the investigation, not marked and not on `assistant-reads.ts`, so the
+read interface withholds it and the investigation's list entry is unchanged):
+the harness and its version, the model configuration, the steps, tool calls,
+tokens, cost and time of the run record, a closed line for its status and for
+why it stopped (read from the last event of the stored trace), where a stored
+result came from ("An assisted run is recorded for this investigation; form and
+citations checked" for a run recorded `completed`, "Investigator" with no run
+or a run that ended without a proposal, "Not known yet" while the run has not
+reported an end or ended in an error its trace cannot place: the run record's
+attestation and no more, in the words ADR-009 decisions 1 and 6 set, which never
+say "checked by the database", "produced by the assistant" or "verified", since
+nothing ties a stored result to a run), and the organization's count of runs started in the
+last 24 hours against the cap, which the database counts and enforces
+(`fn_operation_agent_run_reserve`; `assistant-run.ts` mirrors its constants and
+`assistant-run.test.ts` fails when the migration differs). A `running` row 10
+minutes old or older is read as `expired`, as the next reserve will write it.
+It reads the run through the person's own client and the table's `FOR SELECT`
+policy (`composeOperationsReader`, `getAssistantRunHistory`), never `started_by`
+and never the trace's events. The investigation view's list entry is unchanged.
+The investigation
 view is marked `agent: "read"` and listed in `assistant-reads.ts` (A3-5,
 ADR-007 decision 9), for the operator's own session only (no `agentClient`);
 the list view is neither. Their
@@ -365,16 +529,33 @@ runs, after the release allowlist:
   off and is refused; a token with no `client_id` is a browser session's,
   sent from a script, and is refused too: ADR-008's amendment of 26 Nov
   2026); the token must be signed with ES256 by one of the project's
-  published keys (`/auth/v1/.well-known/jwks.json`, fetched at most every
-  ten minutes, so a key id not in that set is refused without fetching it
-  again) and not have expired; and Supabase Auth must answer `GET /user`
-  for it (`verifyBearer` in `src/lib/runtime/bearer.ts`), so a revoked
-  client is refused at once; otherwise `401 unauthenticated`. When the keys
-  cannot be fetched, or Auth does not answer within five seconds, cannot be
-  reached, or answers with an error of its own (a `5xx` or `429`), the
-  request is `503 auth_unavailable` instead, still refused,
-  so the client can tell an outage from a dead token and try again rather
-  than sign in again;
+  published keys (`/auth/v1/.well-known/jwks.json`) and not have expired;
+  and Supabase Auth must answer `GET /user` for it (`verifyBearer` in
+  `src/lib/runtime/bearer.ts`), so a revoked client is refused at once;
+  otherwise `401 unauthenticated`. So the project's current signing key
+  must be ES256: on any other key every client request is `401` while
+  browser sessions keep working, since middleware's `getClaims()` also
+  verifies an RSA key and falls back to asking Auth for any other, where
+  `verifyBearer` refuses. The keys are fetched again
+  every ten minutes (`KEYS_TTL_MS`), so a key the key-set endpoint stops
+  serving stops verifying within ten minutes while the set still lists a
+  usable key (otherwise the last keys stay, and Auth refuses the dropped
+  key's tokens at `GET /user`); a token naming a key id the cached set
+  lacks fetches them again first, once the set is at least 30 seconds old
+  (`KEYS_RETRY_MS`), so a key is picked up within about 30 seconds of the
+  endpoint serving it, and the keys are fetched at most once per 30
+  seconds per instance whatever key ids callers send. Supabase's edge
+  caches the endpoint for 10 minutes, so it serves a new key, and stops
+  serving a revoked one, up to 10 minutes late (`docs/setup.md`, "Rotating
+  the signing key"). An answer with no usable key (an
+  error, a body that is not a key set, or a set with no ES256 P-256 signing
+  key) never replaces the last keys fetched; it is logged, and tried again
+  after 30 seconds. With no keys fetched yet, a set with no usable key
+  refuses every token as `401`. When the keys cannot be fetched at all, or
+  Auth does not answer within five seconds, cannot be reached, or answers
+  with an error of its own (a `5xx` or `429`), the request is
+  `503 auth_unavailable` instead, still refused, so the client can tell an
+  outage from a dead token and try again rather than sign in again;
 - once the token is accepted, each request counts against its person and
   client: past 120 in a minute (`CLIENT_REQUESTS_PER_WINDOW` in
   `src/lib/runtime/client-limits.ts`), the request is `429 rate_limited`
@@ -638,7 +819,23 @@ action's own route. `GET /api/gui/signals?org=<id>` and
 `GET /api/gui/search?q=<text>&prefix=@|#&org=<id>` run contributed watchers
 and searches for the caller's organization, each only while its plugin is
 enabled and each within its own time budget, so one slow plugin cannot hold
-the others. The registry is privileged in
+the others. The searches (#415): community management finds communities
+and microgrids after `@` and tenants after `#` (a microgrid leads to its
+Tenants setup tab, a page community management owns, so the hit works
+while metering is off), metering finds edges and devices after `#` (a
+device leads to its edge's page, since it has none of its own), and
+billing finds billing periods after `#`, matched on the period's name,
+dates and microgrid among the organization's newest 500 (a dash typed as a
+hyphen matches). Each reads through the person's own client, filtered to
+the organization, and matches the record's name as typed, as a
+case-insensitive regular expression with every metacharacter escaped
+(`src/lib/search/contains.ts`); the query never goes into a filter string.
+Only names are searched: not a tenant's unit label, account number or
+contact details, nor an edge's or device's OpenEMS id, and accents are not
+folded. People are not searched: no entity kind names a person and no page
+shows one person, so a hit would have nowhere to lead. The host takes each
+search's hits in turn, so one search with many hits cannot fill the answer.
+The registry is privileged in
 `service-role-session-check.test.ts`: the functions it holds can compose
 capabilities, and a call made through it cannot be followed by import, so
 every file that names it is tracked.
@@ -913,8 +1110,11 @@ organization holds (#324, ADR-006 decision 13). An action declares
 action's `available()` and `prepare` an `InstallationRequest`
 (`installationActionRequest`). Only a core plugin's action may declare
 `installation`, since the gate needs an organization; the registration
-check refuses it elsewhere. No view offers an action no organization
-holds.
+check refuses it elsewhere. An action no organization holds is offered
+by no view but an installation view of its own plugin shown to a super
+admin, whose loader may link it with a prefill (`MergeInput.installation`
+in `src/lib/gui/host/shared/merge-actions.ts`): the workers view
+(`org.workers`, #462) links pausing and resuming a duty that way.
 
 The reverse direction is checked by
 `src/lib/runtime/__tests__/described-writes.test.ts`: every write handler
@@ -1140,9 +1340,16 @@ same interface in the person's own session through `harness-read.ts`
   code, never by message. It is generic over the target; which view a run
   reads is the harness's registry and the list. The model adapter, not the
   reader, wraps what the model reads as untrusted data (ADR-009 decision 7).
-  The per-person database guard on these reads is A3-8's: `client-limits.ts`
-  counts no browser session. If a reader is added, it asks that gate first
-  too and goes into `ASSISTANT_READERS` with a test that pins the order.
+  There is no per-person limit on these reads: `client-limits.ts` counts no
+  browser session, and A3-8 decided against adding one, since ADR-009 decision
+  6 bounds a run by its tool-call budget (8 tool calls, shared with
+  `investigate_stored`), one run per investigation and the organization's cap
+  per 24 hours in the database, besides the 12 model calls, 120 seconds, token
+  ceiling and cost cap it names for the run, and names no per-person limit.
+  If those prove too loose, a limit per person belongs in
+  `client-limits.ts` and the assist route. If a reader is added, it asks that
+  gate first too and goes into `ASSISTANT_READERS` with a test that pins the
+  order.
 
 ### The OpenAPI document
 
@@ -1213,12 +1420,16 @@ composer's check, not the gate's.
 
 A missing `mgm_plugins` row means enabled, so existing organizations need no
 backfill, except for a plugin the catalog marks `defaultEnabled: false`, as
-it marks the tenant app, the operations plugin and the assistant: that
-plugin is off for an organization until an operator turns it on there, so no
-organization's tenants get an app nobody switched on (RFC mgm#197 § 3), no
-organization's investigations share the installation-wide evidence budget
-without opting in (#133), and no organization's data goes to an assistant's
-model provider without its choice (ADR-007 decision 5). `mgm_plugin_enabled_for_org` names those
+it marks the tenant app, the operations plugin, the assistant, Notifying and
+Monitoring:
+that plugin is off for an organization until an operator turns it on there,
+so no organization's tenants get an app nobody switched on (RFC mgm#197 §
+3), no organization's investigations share the installation-wide evidence
+budget without opting in (#133), no organization's data goes to an
+assistant's model provider without its choice (ADR-007 decision 5), and no
+organization's mail is sent on a schedule nobody switched on, and no
+organization's backend is read on a schedule nobody switched on (RFC #454 §
+3.3). `mgm_plugin_enabled_for_org` names those
 plugins in SQL, while Settings → Plugins reads `defaultEnabled`
 (`resolvePluginStatuses`, and `validatePluginToggle` for a plugin's
 dependents). `src/lib/plugins/__tests__/default-off-plugins.test.ts` reads
@@ -1305,10 +1516,18 @@ this paragraph and the comment in `getReadiness`. The `503` relies on the paymen
 when it cannot read the state, as `isPluginEnabledForOrg` does; a repository
 that reads a failure as `false` answers `409` instead.
 
-The payments composers do not count as gating. Their write routes (the
-stable link, refresh, reconcile, the IPN webhook, the notification worker,
-merchant setup and the community override) reach capability methods that
-only read or keep running while Payments is off. Merchant setup
+The payments composers do not count as gating. One kind of payments write
+route is gated by the capability itself: a Payments or Pesapal route whose
+every capability call is a method `capability-gating.test.ts` classes as
+refusing while the plugin is off (`ensureCheckout` now), and which hands the
+capability and its composition on nowhere, as the payment link's Pay
+(`POST /api/billing-line-items/[id]/pay`, #219) does. route-surface checks
+this with `refusesThroughCapability`, and such a route needs no
+`UNGATED_WRITES` entry. If a method it calls stops refusing while off, the
+route fails the build until it gates itself. The other write routes
+(refresh, reconcile, the IPN webhook, the notification worker, merchant
+setup and the community override) reach capability methods that only read
+or keep running while Payments is off. Merchant setup
 (`saveMerchantAccount`) and the community override (`setCommunityOverride`)
 are configuration, which `docs/payments-rollout.md` does before Payments is
 turned on. Setup tests candidate credentials through the provider registry's
@@ -1369,6 +1588,42 @@ the runtime. They compose through `composePaymentsPublic` and verify through
 The OpenEMS proxy routes (`/api/openems/*`) call the vendor with stored
 credentials, so they are gated like writes (`access: "write"`) even when
 the HTTP method is `GET`.
+
+**Worker runs** (RFC #398 § 5, ADR-010 decision 7, #464). An application
+job's route, `POST /api/workers/<job>` on `WORKER_ROUTES`
+(`src/lib/runtime/worker-routes.ts`), runs with no user too. pg_cron calls it
+with the scheduler's header secret, which the route checks first
+(`schedulerRefusal`, `src/lib/runtime/scheduler.ts`); middleware lets the
+listed paths through with no session. The route leases one run
+(`leaseWorkerRun`, `src/lib/runtime/worker-lease.ts`, over
+`fn_worker_lease`) and, for each organization it takes work from, opens a
+scope with `composeWorker` (`src/lib/runtime/worker.ts`): one worker, one
+run, one organization, `audience: "worker"`, `userId: null`, no roles and
+the route's service client, the leased worker and run in
+`mgmRequest.worker`. For a job that declares `whileOff: "skip"` it first
+asks `isPluginEnabledForOrg` for the organization and the job's plugin, and
+takes no work there while it is off; a `run` job is not asked, so
+`composeWorker` does not count as gating a route (`route-surface.test.ts`).
+Every capability plugin refuses a worker scope in `requireOrganizationAudience`
+unless it names the job in `workerJobs`, and the tenant app loads into no
+scope but a tenant's. The route disposes each scope in `finally`, and settles
+the run in `finally` too (`settleWorkerRun`, over `fn_worker_lease_settle`),
+which records it through `fn_worker_run_settle`. The first job is
+`notifying-deliver` (RFC #454, NTF 2 #469, migration `20261209130000`):
+`POST /api/workers/notifying-deliver` leases a run, prunes Notifying's
+outbox across every organization, and opens one scope per organization with
+deliveries due, into which Notifying's plugin loads for that job by name and
+provides `notifyingDelivery` (claim and settle, bound to the scope's
+organization and the leased run) and nothing that rests on a person.
+`monitoring-evaluate` (RFC #454 § 5.1, #472): Metering opts in to provide
+`meteringSiteReader` and Monitoring to provide `monitoringWorker`, each by the
+job's name, and nothing else loads into its scopes. `erpnext-sync` (RFC #494
+§ 4.4, migration `20261215100000`): billing opts in to provide
+`issuedInvoices`, community management `customerAccounts` and ERPNext
+`erpnextSync`, each by the job's name, and nothing else loads into its
+scopes; its route decrypts each organization's ERPNext secret on the
+service role (`fn_erpnext_connection_secret`, bound to the connection the
+run read) inside the leased run.
 
 `/api/openems/*` is still outside the released-route allowlist
 (`src/lib/mgm/released-routes.ts`), so middleware answers 404 until a release

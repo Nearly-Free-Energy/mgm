@@ -38,14 +38,16 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DialogFooter, DialogOverlay, DialogPanel } from "@/components/ui/dialog";
 import { DeviceSelect, type DeviceOption } from "@/components/ui/device-select";
 import { cn } from "@/lib/utils";
-import type { Tenant } from "@/lib/types/domain";
+import type { TenantEditFields } from "./tenant-edit-fields";
+
+export type { TenantEditFields };
 
 // ── Types ────────────────────────────────────────────────────────────────
 
 export interface TenantEditDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  tenant: Tenant;
+  tenant: TenantEditFields;
   /**
    * All consumption_meter devices on this microgrid, including ones already
    * assigned to another tenant. The dialog filters the *current* device
@@ -75,12 +77,13 @@ type FormState = {
   // meter_type are NOT NULL on the column; the form always carries a
   // value (??-fallback in initialState() for any partial-shape payload).
   account_number: string;
+  tax_id: string;
   meter_serial: string;
   meter_type: string;
   customer_type: "residential" | "commercial";
 };
 
-function initialState(h: Tenant, deviceId: string | null): FormState {
+function initialState(h: TenantEditFields, deviceId: string | null): FormState {
   return {
     display_name: h.display_name ?? "",
     primary_email: h.primary_email ?? "",
@@ -99,6 +102,7 @@ function initialState(h: Tenant, deviceId: string | null): FormState {
     // backfilled by 00033's column DEFAULTs already carry the canonical
     // values; the ?? is defense-in-depth.
     account_number: h.account_number ?? "",
+    tax_id: h.tax_id ?? "",
     meter_serial: h.meter_serial ?? "",
     meter_type: h.meter_type ?? "Smart Submeter",
     customer_type:
@@ -122,6 +126,7 @@ function isDirty(cur: FormState, init: FormState): boolean {
     cur.device_id !== init.device_id ||
     // PDF3 (#205)
     cur.account_number !== init.account_number ||
+    cur.tax_id !== init.tax_id ||
     cur.meter_serial !== init.meter_serial ||
     cur.meter_type !== init.meter_type ||
     cur.customer_type !== init.customer_type
@@ -186,6 +191,10 @@ function buildDiff(
   if (cur.account_number !== init.account_number) {
     const v = cur.account_number.trim();
     out.account_number = v.length > 0 ? v : null;
+  }
+  if (cur.tax_id !== init.tax_id) {
+    const v = cur.tax_id.trim();
+    out.tax_id = v.length > 0 ? v : null;
   }
   if (cur.meter_serial !== init.meter_serial) {
     const v = cur.meter_serial.trim();
@@ -358,6 +367,13 @@ export function TenantEditDialog({
                   value={state.account_number}
                   onChange={(v) => update("account_number", v)}
                   placeholder="Optional — appears on the PDF invoice"
+                />
+                <Field
+                  id="hh-edit-tax-id"
+                  label="Tax number"
+                  value={state.tax_id}
+                  onChange={(v) => update("tax_id", v)}
+                  placeholder="Optional — for a customer whose invoice must carry one"
                 />
                 <div>
                   <span

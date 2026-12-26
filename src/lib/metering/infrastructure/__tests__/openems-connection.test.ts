@@ -48,6 +48,15 @@ function mockEdgesStatusResponse() {
   } as unknown as Response;
 }
 
+// The fixtures' backend is http://localhost:8075, which the backend URL check
+// (src/lib/openems/backend-url.ts) accepts only with the development opt-in.
+beforeEach(() => {
+  vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", "1");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe("OpenEmsConnection.testCandidate", () => {
   const fetchSpy = vi.fn();
 
@@ -76,6 +85,21 @@ describe("OpenEmsConnection.testCandidate", () => {
       code: "invalid_config",
       message: "Use either a bearer token or a username/password pair, not both.",
     });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("refuses a localhost backend without the development opt-in, without network access", async () => {
+    vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", undefined);
+    const connection = createOpenEmsConnection({} as never, stubRepo());
+    const result = await connection.testCandidate(MG_ID, {
+      type: "direct_url",
+      backendUrl: "http://localhost:8075",
+      bearerToken: "keycloak-abc",
+    });
+    expect(result).toMatchObject({ ok: false, code: "invalid_config" });
+    if (result.ok) throw new Error("unreachable");
+    expect(result.message).toContain("MGM_OPENEMS_ALLOW_LOCALHOST=1");
+    expect(result.message).not.toContain("keycloak-abc");
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

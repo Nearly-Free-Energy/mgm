@@ -195,7 +195,8 @@ describe("RatesPage", () => {
     const html = renderToStaticMarkup(await callPage());
 
     expect(html).toContain("Grid tariff (what the microgrid pays the utility)");
-    expect(html.indexOf("Rate Schedule")).toBeLessThan(
+    expect(html).toContain("Rate schedule");
+    expect(html.indexOf("Rate schedule")).toBeLessThan(
       html.indexOf("Grid tariff (what the microgrid pays the utility)")
     );
     expect(html).toContain("Tariff versions");

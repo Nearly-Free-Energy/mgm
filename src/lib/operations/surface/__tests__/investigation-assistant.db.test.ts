@@ -295,7 +295,16 @@ desc("a stored investigation, read for the assistant", () => {
     const id = await runningWithRead();
     const [evidence] = evidenceIds(id);
     const value = await readOk(managerA, id);
-    expect(value).toMatchObject({ view: "operations.investigation", org: ORG_A, cost: "db", ext: "operations.investigation@1", attached: [], withheld: [] });
+    // The assistant's run (A3-10) is a section under the page that is not on the read list: the interface names it as
+    // withheld and never loads it, so nothing of it is in the answer.
+    expect(value).toMatchObject({
+      view: "operations.investigation",
+      org: ORG_A,
+      cost: "db",
+      ext: "operations.investigation@1",
+      attached: [],
+      withheld: [expect.objectContaining({ what: "view", view: "operations.investigation-run", title: "Assistant run" })],
+    });
     expect(value.model.actions).toEqual([]);
     expect(value.model.links.map((l) => l.id)).toEqual(["operations.investigations-list"]);
 

@@ -246,6 +246,9 @@ describe("OpenemsBackendShell — empty state", () => {
     expect(screen.queryByRole("button", { name: /cloud \(aws\)/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /direct url/i })).toBeNull();
     expect(screen.getByText(/hasn't been connected to OpenEMS/i)).toBeDefined();
+    expect(
+      screen.getByRole("heading", { name: /connect this microgrid to openems/i })
+    ).toBeDefined();
   });
 });
 
@@ -269,6 +272,13 @@ describe("OpenemsBackendShell — configured state", () => {
     // Test again + Reconfigure buttons
     expect(screen.getByRole("button", { name: /test again/i })).toBeDefined();
     expect(screen.getByRole("button", { name: /reconfigure/i })).toBeDefined();
+    // A saved connection is not offered again as "Connect …" (#238).
+    expect(
+      screen.queryByRole("heading", { name: /connect this microgrid to openems/i })
+    ).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: /^openems connection$/i })
+    ).toBeDefined();
   });
 
   it("(4) no configure grant: no Reconfigure, read-only banner visible, secret '—'", () => {
@@ -286,7 +296,7 @@ describe("OpenemsBackendShell — configured state", () => {
     expect(screen.queryByRole("button", { name: /reconfigure/i })).toBeNull();
     expect(
       screen.getByText(
-        /you can view this connection but not change it\. configuration is limited to the people listed below, plus super admins\./i
+        /you can view this connection but not change it\. the organization managers listed below and super admins can\./i
       )
     ).toBeDefined();
     // The banner asserts a fact about another element ("the people listed
@@ -321,6 +331,11 @@ describe("OpenemsBackendShell — configured state", () => {
     expect(screen.getByTestId("ems-operator-line").textContent).toContain(
       "Ada Byron"
     );
+    // The line names the role it lists, so a listed manager who is also a
+    // super admin is not set apart from super admins (#238).
+    const line = screen.getByTestId("ems-operator-line").textContent ?? "";
+    expect(line).toMatch(/^Organization managers who can configure this connection: Ada Byron\. Super admins can too\.$/);
+    expect(line).not.toMatch(/plus super admins/i);
   });
 
   it("(4c) empty operator list does not read as 'you cannot see them'", () => {

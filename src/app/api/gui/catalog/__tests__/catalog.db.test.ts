@@ -82,6 +82,11 @@ const ACTION_IDS = [
   "billing.save-invoice-settings",
   "billing.savings-settings",
   "billing.upload-invoice-logo",
+  "checks.add-photo",
+  "checks.import-checklist",
+  "checks.record-result",
+  "checks.start-run",
+  "checks.submit-run",
   "community.create-community",
   "community.create-microgrid",
   "community.create-tenant",
@@ -94,6 +99,11 @@ const ACTION_IDS = [
   "community.update-community",
   "community.update-microgrid",
   "community.update-tenant",
+  "erpnext.retry-posting",
+  "erpnext.save-connection",
+  "erpnext.save-mapping",
+  "erpnext.save-selection",
+  "erpnext.test-connection",
   "metering.check-connection",
   "metering.delete-edge",
   "metering.edit-device",
@@ -102,6 +112,11 @@ const ACTION_IDS = [
   "metering.register-edges",
   "metering.save-connection",
   "metering.save-devices",
+  "monitoring.set-rule",
+  "notifying.send-test",
+  "notifying.subscribe",
+  "notifying.unsubscribe",
+  "operations.assist-investigation",
   "operations.cancel-investigation",
   "operations.continue-investigation",
   "operations.start-investigation",
@@ -123,8 +138,11 @@ const ACTION_IDS = [
   "payments.save-merchant-account",
   "payments.set-community-account",
 ];
-/** The actions no organization holds (installation: "only"), listed only in the installation's catalog. */
-const INSTALLATION_ONLY_IDS = ["org.create-organization"];
+/**
+ * The actions no organization holds (installation: "only"), listed only in the installation's catalog:
+ * creating an organization (#324), and pausing and resuming a duty (#462).
+ */
+const INSTALLATION_ONLY_IDS = ["org.create-organization", "org.pause-worker", "org.resume-worker"];
 /** The actions on people, which the installation also holds (installation: "also"). */
 const PERSON_ACTION_IDS = ["org.change-role", "org.end-user-app", "org.remove-user", "org.resend-invite", "org.update-profile"];
 /** Payments actions whose routes take them while Payments is off (whilePluginOff: "enabled"). */
@@ -150,7 +168,7 @@ async function answer(query = ""): Promise<{ body: ActionCatalog; text: string }
 }
 const byId = (body: ActionCatalog) => new Map<string, CatalogEntry>(body.actions.map((a) => [a.id, a]));
 
-async function setPlugin(plugin: "billing" | "payments" | "operations", enabled: boolean | null) {
+async function setPlugin(plugin: "billing" | "payments" | "operations" | "notifying" | "monitoring" | "erpnext" | "site-checks", enabled: boolean | null) {
   const svc = await serviceClient();
   const { error } =
     enabled === null
@@ -258,6 +276,10 @@ describe.skipIf(shouldSkip())("GET /api/gui/catalog against the database", () =>
     await setPlugin("payments", null);
     // Off until an organization turns it on (defaultEnabled: false), so its actions are listed unavailable otherwise.
     await setPlugin("operations", true);
+    await setPlugin("notifying", true);
+    await setPlugin("monitoring", true);
+    await setPlugin("erpnext", true);
+    await setPlugin("site-checks", true);
     const { body } = await answer(`?org=${ORG}`);
     expect(body).toMatchObject({ type: "catalog", scope: "organization", org: ORG, entities: [] });
     expect(body.actions.map((a) => a.id).sort()).toEqual(ACTION_IDS);

@@ -8,8 +8,8 @@
  *
  * A bill's payment link is stable (PaymentsCapability.stablePaymentLink,
  * src/lib/payments/capability.ts): it is the same URL for the bill's whole
- * life, and opening it starts or reuses a checkout for the bill's current
- * revision. Handing it out writes nothing and contacts no provider, so the
+ * life, and opening it shows the bill with a Pay button that starts or
+ * reuses a checkout for the bill's current revision. Handing it out writes nothing and contacts no provider, so the
  * queue shows every link there is, ready to copy, where the legacy row menu
  * made a person ask for each one (Generate, Regenerate, and Retry after a
  * failure). It is a bearer link: whoever holds it can start a checkout for
@@ -38,6 +38,7 @@ import { BACK_TO_PERIOD_LINK, periodHistoryHref } from "./period-history-model";
 import { periodLabel } from "./period-label";
 import { downloadBillLink, VIEW_HISTORY_LINK } from "./period-review-model";
 import type { SendQueueExtData } from "./send-queue-ext";
+import { tenantRowLabel } from "@/lib/tenant-label";
 
 /** Every cell key the view emits. */
 export const SEND_QUEUE_KEYS = ["tenant", "total", "payment", "link", "note"] as const;
@@ -121,6 +122,8 @@ export const SEND_QUEUE_SUBTITLES: Readonly<Record<Exclude<SendReadiness, Silent
 export type SendTenant = {
   id: string;
   display_name: string;
+  /** Shown beside the name, so same-named tenants can be told apart (#238 § 7). */
+  unit_label?: string | null;
   /** The tenant has a primary email or phone. The address and number themselves never reach the model. */
   hasContact: boolean;
 };
@@ -224,7 +227,8 @@ export function buildSendQueueModel(i: SendQueueInput): LoadedModel<"collection"
     const bill = billByTenant.get(tenant.id);
     if (!bill) return [];
     // As the host links a tenant (src/lib/gui/host/server/entities.ts), and as the period review does.
-    const tenantRef = { kind: "tenant", id: tenant.id, label: tenant.display_name, href: `/microgrids/${microgrid.id}/setup/tenants/${tenant.id}` } as const;
+    const label = tenantRowLabel(tenant.display_name, tenant.unit_label);
+    const tenantRef = { kind: "tenant", id: tenant.id, label, href: `/microgrids/${microgrid.id}/setup/tenants/${tenant.id}` } as const;
     const note = billNote(bill, tenant);
     const url = offered && note === null ? i.linkFor(bill.id) : null;
     urls.push(url);
@@ -238,7 +242,7 @@ export function buildSendQueueModel(i: SendQueueInput): LoadedModel<"collection"
     return [
       {
         id: bill.id,
-        entity: { kind: "lineItem", id: bill.id, label: tenant.display_name },
+        entity: { kind: "lineItem", id: bill.id, label },
         related: [tenantRef],
         cells,
         actions: [],

@@ -89,6 +89,10 @@ const SCHEMA_MODULES: Partial<Record<MgmPluginName, string>> = {
   billing: "@/lib/billing/schemas",
   payments: "@/lib/payments/schemas",
   operations: "@/lib/operations/schemas",
+  notifying: "@/lib/notifying/schemas",
+  monitoring: "@/lib/monitoring/schemas",
+  erpnext: "@/lib/erpnext/schemas",
+  "site-checks": "@/lib/site-checks/schemas",
 };
 /** The helper routes parse bodies with. It arrives with the first schemas module; if it moves, change this. */
 const PARSE_BODY = { module: "@/lib/validation/parse-body", name: "parseJsonBody" };
@@ -106,6 +110,10 @@ const SURFACE_MODULES: Partial<Record<MgmPluginName, string>> = {
   payments: "@/lib/payments/surface",
   "tenant-app": "@/lib/tenant-app/surface",
   operations: "@/lib/operations/surface",
+  notifying: "@/lib/notifying/surface",
+  monitoring: "@/lib/monitoring/surface",
+  erpnext: "@/lib/erpnext/surface",
+  "site-checks": "@/lib/site-checks/surface",
 };
 
 /** Words that make a declared name look like a secret, alone or with an "s". */
@@ -141,10 +149,26 @@ const LOADER_READS: Readonly<Record<string, readonly string[]>> = {
   // The metering.edge-status watcher's cached backend read (ADR-006 decision 9), handed out only for a composition.
   MeteringEdgeStatusCapabilityContract: ["getEdgeStatuses"],
   // The investigation views' loaders read stored investigations through composeOperationsReader, which asks no plugin
-  // gate and hands out these two members alone (OperationsReaderContract), so they run while the plugin is off
+  // gate and hands out these read members alone (OperationsReaderContract), so they run while the plugin is off
   // (evidence § 10). No other member is listed: a loader, prepare or available() step that creates, captures, writes a
   // result or cancels is refused here, whatever composer it holds.
-  OperationsCapabilityContract: ["getInvestigation", "listInvestigations"],
+  OperationsCapabilityContract: ["getInvestigation", "listInvestigations", "getAssistantRunHistory"],
+  // Notifying's subscriptions view and notifying.delivery watcher (#470) read the caller's own subscriptions and the
+  // organization's delivery health through composeNotifyingReader, which asks no gate and hands out those two reads
+  // alone (NotifyingReaderContract); nothing it holds that writes (subscribe, unsubscribe, claimTestSend) is listed.
+  NotifyingCapabilityContract: ["listOwnSubscriptions", "health", "sourceCounts"],
+  // Monitoring's views and watchers (#473) read a microgrid's incidents and rules, the organization's open incidents,
+  // its checking health and its stored rules, and the rules page what each detector has read and whether a battery
+  // device can be read (#474, its battery warnings). setRule writes and is not listed. composeMonitoringReader hands
+  // out the incident reads, the checking health and the organization's rules alone (MonitoringReaderContract), so
+  // they run while the plugin is off; coverage and hasBatterySource are the rules page's, through composeMonitoring.
+  MonitoringCapabilityContract: ["listIncidents", "getIncident", "listMeterIncidents", "listOpenIncidents", "listRules", "health", "listOrganizationRules", "coverage", "hasBatterySource"],
+  // ERPNext's pages (RFC #494 § 6.3) read stored rows (readSetup, listPostings, countPostings, getPosting) through
+  // composeErpnextReader, which asks no gate and hands out those four alone (ErpnextReaderContract), and the mapping
+  // page reads the books' lists (listBookOptions, which records nothing) through the gated composeErpnext. The members
+  // that write (saveConnection, testConnection, which records whether the connection is verified, saveMapping,
+  // saveSelection, retryPosting) are not listed.
+  ErpnextCapabilityContract: ["readSetup", "listPostings", "countPostings", "getPosting", "listBookOptions"],
   PaymentsCapabilityContract: ["getReadiness", "listAttention", "listHistory"],
   TenantAppCapabilityContract: ["getHome", "getUsageDay", "getUsageMonth"],
 };

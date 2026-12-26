@@ -16,6 +16,7 @@ import {
   safeReturnPath,
 } from "@/lib/auth/return-path";
 import { isAgentRoute } from "@/lib/runtime/agent-routes";
+import { isWorkerRoute } from "@/lib/runtime/worker-routes";
 import { verifyBearer } from "@/lib/runtime/bearer";
 import { callerFromClaims } from "@/lib/runtime/caller";
 import { checkClientRequest } from "@/lib/runtime/client-limits";
@@ -161,8 +162,8 @@ async function bearerRequest(
 /**
  * Release 4 public payment surfaces (no MGM session). The line-item id /
  * short slug is the bearer token and verification is always server-side.
- * Deliberately narrow: only the customer redirect (`/pay`, `/p/<slug>`)
- * and the IPN webhook are public. Sibling mutation routes
+ * Deliberately narrow: only the customer payment link (`/pay`, its page and
+ * the Pay it posts, and `/p/<slug>`) and the IPN webhook are public. Sibling mutation routes
  * (`/payment-status`, attempts refresh/reconcile) stay
  * session-gated — guards against a broad `/api/billing-line-items/` prefix
  * silently exposing them.
@@ -295,7 +296,11 @@ export async function middleware(request: NextRequest) {
   // finds them through the import graph, and a new one that does not breaks
   // this. Local verification needs an asymmetric signing key (the project's
   // is ES256); with a shared-secret key getClaims() falls back to getUser()
-  // and saves nothing. If the project's key type changes, revisit.
+  // and saves nothing. verifyBearer (src/lib/runtime/bearer.ts) checks client
+  // tokens against the same published keys but has no such fallback and
+  // accepts ES256 only: unless the project's current key is ES256, it
+  // refuses every bearer token as auth_refused (401) while browser sessions
+  // keep working. If the project's key type changes, revisit both.
   //
   // A client's token in the session cookie counts as signed out
   // (callerFromClaims): the cookie is a browser's session, and a client's
@@ -313,9 +318,15 @@ export async function middleware(request: NextRequest) {
   }
   const signedIn = typeof subject === "string" && subject !== "";
 
+  // The worker routes (RFC #398 § 5) are public paths read from
+  // WORKER_ROUTES, so a route is listed once: pg_cron calls them with no
+  // session, and each checks the scheduler's header secret first
+  // (schedulerRefusal, src/lib/runtime/scheduler.ts), which
+  // worker-routes.test.ts pins.
   const isPublicPath =
     PUBLIC_PATHS.some((p) => request.nextUrl.pathname === p) ||
-    isPublicPaymentRoute(request.nextUrl.pathname);
+    isPublicPaymentRoute(request.nextUrl.pathname) ||
+    isWorkerRoute(request.nextUrl.pathname);
 
   if (!signedIn && !isPublicPath) {
     // API routes return 401 JSON instead of redirecting to login

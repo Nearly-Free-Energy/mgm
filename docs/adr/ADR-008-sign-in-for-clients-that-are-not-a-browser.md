@@ -2,7 +2,7 @@
 
 ## Status: Accepted
 
-Records the sign-in decisions of RFC #259 (accepted 25 November 2026), as phase 0's two spikes found them (#267, #268). Hillary asked for this record in his review of #259, including the way out of the beta dependency below.
+Records the sign-in decisions of RFC #259 (accepted 25 November 2026), as phase 0's two spikes found them (#267, #268). `arindahills` asked for this record when reviewing #259, including the way out of the beta dependency below.
 
 ## Context
 
@@ -168,6 +168,8 @@ Decision 5's function is `fn_client_sessions_end(_user_id, _client_id, _session_
 
 - **With a session**, it ends that one session, and only when it is that person's session for that client; otherwise it ends nothing and answers `not_found`. The consent is left as it is. `POST /api/auth/logout` calls it for `mgm logout`, for an operator client's bearer token only, with the person, client and session taken from the token's own claims (`sub`, `client_id`, `session_id`) after `getUser()`, never from the body.
 - **With no session**, it ends every session the person has for the client, revokes their consent, and uses up any approval record the consent page wrote for that client that the hook has not used yet, so a sign-in in flight when the client is ended gets no token (decision 2). #273's "end this person's app" calls it this way.
+
+With no session it uses up the approval records first, then revokes the consent, then deletes the sessions (`20261201140000_client_sessions_end_order.sql`). The hook uses up its record inside the code exchange's transaction that creates the session, so an end that meets an exchange holding the record waits for it and then deletes the session it committed, and an exchange that reaches the record after the end has locked it is refused by the hook and leaves no session. The consent's `revoked_at` is never earlier than its `granted_at`, which Supabase Auth's CHECK requires and its own clock writes. If the hook stops using up the record in that transaction, revisit the order (the migration's header says more).
 
 So `mgm logout` ends only the session that sent it. The person's browser session, their other clients, another `mgm` session of theirs and their consent stay, so Connected apps keeps listing the client and the person can still revoke it there. As with a revoke (decision 4), the access token issued before logout keeps working at the database API until it expires; the session's refresh fails, and Supabase Auth and MGM's routes refuse the token at once. Whether a sign-out should also revoke the consent was left open by #297; C1 leaves it.
 

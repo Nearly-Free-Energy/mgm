@@ -15,7 +15,7 @@
  * somewhere above the box, often the page itself, so the element escapes the
  * box: the box neither scrolls to it nor hides it, and an element at the
  * table's right edge widens the page again. A hidden "Actions" header once
- * did that on the Edges & Devices page. The other side of the rule: a
+ * did that on the Edges & devices page. The other side of the rule: a
  * positioned scroll box keeps in everything a table cell positions
  * absolutely, so a menu or tooltip that must show past the box's edges has
  * to render in a portal (Radix `Portal`), or it is cut off at those edges.

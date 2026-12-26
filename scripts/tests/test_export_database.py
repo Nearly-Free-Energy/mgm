@@ -222,7 +222,8 @@ import json, os, sys, time
 program = os.path.basename(sys.argv[0])
 args = sys.argv[1:]
 if args == ["--version"]:
-    print(os.environ.get("FAKE_PG_VERSION", program + " (PostgreSQL) 17.6"))
+    default = os.environ.get("FAKE_PG_VERSION", program + " (PostgreSQL) 17.6")
+    print(os.environ.get("FAKE_" + program.upper() + "_VERSION", default))
     sys.exit(0)
 record = {{"program": program, "argv": args, "PGPASSWORD": os.environ.get("PGPASSWORD"), "time": time.time()}}
 watch = os.environ.get("FAKE_PG_WATCH")
@@ -798,6 +799,51 @@ class ExportDatabaseTests(unittest.TestCase):
         self.assertEqual(result.returncode, 4)
         self.assertIn("dumping initial migration history failed", result.stderr)
         self.assertIn("[redacted]", result.stderr)
+        self.assertEqual(len(self.pg_calls()), 1)
+        self.assertEqual(os.listdir(self.out), [])
+
+    # --- client and server versions (#296) ---------------------------------
+
+    def test_a_client_of_another_major_version_than_the_server_is_refused(self):
+        cases = (
+            ("newer client", {"FAKE_PG_VERSION": None, "FAKE_PG_SERVER_VERSION": "16.9"}, "16", "17"),
+            ("older client", {"FAKE_PG_VERSION": "pg_dump (PostgreSQL) 16.9", "FAKE_PG_SERVER_VERSION": "17.6"}, "17", "16"),
+        )
+        for label, env, server, client in cases:
+            with self.subTest(label):
+                self.pg_log.unlink(missing_ok=True)
+                result = self.export_plaintext(env=env)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertIn(
+                    f"the database server runs PostgreSQL {server} but pg_dump and pg_dumpall are PostgreSQL {client}",
+                    result.stderr,
+                )
+                # Only the first, small read of the migration history ran.
+                self.assertEqual(len(self.pg_calls()), 1)
+                self.assertEqual(os.listdir(self.out), [])
+                self.assertEqual(os.listdir(self.staging_tmp), [])
+
+    def test_a_server_version_with_a_distribution_suffix_is_accepted(self):
+        _, export_dir = self.plaintext_export(env={"FAKE_PG_SERVER_VERSION": "17.6 (Ubuntu 17.6-1.pgdg24.04+1)"})
+        self.assertEqual(self.assert_manifest(export_dir)["server_version"], "17.6 (Ubuntu 17.6-1.pgdg24.04+1)")
+
+    def test_pg_dump_and_pg_dumpall_of_different_major_versions_are_refused(self):
+        result = self.export_plaintext(env={"FAKE_PG_DUMPALL_VERSION": "pg_dumpall (PostgreSQL) 18.1"})
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("pg_dump is PostgreSQL 17 but pg_dumpall is PostgreSQL 18", result.stderr)
+        self.assertEqual(self.pg_calls(), [])
+        self.assertEqual(os.listdir(self.out), [])
+
+    def test_a_client_version_without_a_number_is_refused(self):
+        result = self.export_plaintext(env={"FAKE_PG_VERSION": "pg_dump (PostgreSQL) devel"})
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("cannot read a version from 'pg_dump --version'", result.stderr)
+        self.assertEqual(self.pg_calls(), [])
+
+    def test_a_first_dump_that_names_no_server_version_fails(self):
+        result = self.export_plaintext(env={"FAKE_PG_SERVER_VERSION": "unknown"})
+        self.assertEqual(result.returncode, 4)
+        self.assertIn("does not say which PostgreSQL version the server runs", result.stderr)
         self.assertEqual(len(self.pg_calls()), 1)
         self.assertEqual(os.listdir(self.out), [])
 

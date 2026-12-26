@@ -12,6 +12,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
+import { formatLocalDate } from "@/components/format/local-date";
 import { createFmt } from "@/lib/gui/fmt";
 import { strictParseModel } from "@/lib/gui/host/server/parse";
 import { SurfaceRegistry } from "@/lib/gui/host/server/surface-registry";
@@ -185,7 +186,7 @@ describe("TENANT_APP_SURFACE", () => {
 });
 
 describe("the tenant.home model and examples", () => {
-  it("shows the unit, its microgrid, today, the month's use so far and each meter by its role", () => {
+  it("shows the unit, its site, the month's use so far and each meter, in a tenant's words (#238)", () => {
     const month = monthSoFar(usageMonth({ kwh: 312.44, withoutData: 2 }), { fmt, locale: "en-GB" });
     expect(buildTenantHomeModel(HOME, fmt, month)).toEqual({
       // The unit label, not the tenant's own name, which their units share.
@@ -197,15 +198,14 @@ describe("the tenant.home model and examples", () => {
           {
             fields: [
               { key: "unit", label: "Unit", value: { t: "text", text: "Unit 4" } },
-              { key: "microgrid", label: "Microgrid", value: { t: "text", text: "Kasana East" } },
-              { key: "today", label: "Today", value: fmt.date("2026-11-19") },
+              { key: "microgrid", label: "Site", value: { t: "text", text: "Kasana East" } },
               { key: "month", label: "This month so far", value: fmt.energy(312_440, { digits: 1 }) },
               { key: "monthNote", label: "Note", value: { t: "text", text: "2 days missing" } },
             ],
           },
           {
             title: "Meters",
-            fields: [{ key: "meters", label: "Meters", value: { t: "text", text: "House meter · Primary meter" } }],
+            fields: [{ key: "meters", label: "Meters", value: { t: "text", text: "House meter" } }],
           },
         ],
       },
@@ -215,7 +215,7 @@ describe("the tenant.home model and examples", () => {
   it("says when no meter is assigned today, shows a missing unit label as empty, and no figure when the month could not be read", () => {
     const model = buildTenantHomeModel({ ...HOME, tenant: { ...HOME.tenant, unitLabel: null }, meters: [] }, fmt, null);
     expect(model.body.sections[0].fields[0].value).toEqual(fmt.empty());
-    expect(model.body.sections[0].fields.slice(3)).toEqual([
+    expect(model.body.sections[0].fields.slice(2)).toEqual([
       { key: "month", label: "This month so far", value: { t: "text", text: "No data" } },
     ]);
     expect(model.body.sections[1].fields).toEqual([
@@ -225,7 +225,7 @@ describe("the tenant.home model and examples", () => {
 
   it("are a unit with two meters and one with none, which pass the view's strict parse as the loader returns them", () => {
     expect(TENANT_HOME_LOADED_EXAMPLES.map((m) => m.body.sections[1].fields)).toEqual([
-      [{ key: "meters", label: "Meters", value: { t: "text", text: "House meter · Primary meter; Shop meter · Secondary meter" } }],
+      [{ key: "meters", label: "Meters", value: { t: "text", text: "House meter; Shop meter" } }],
       [{ key: "meters", label: "Meters", value: { t: "text", text: "No meter is assigned to this unit today" } }],
     ]);
     for (const model of TENANT_HOME_LOADED_EXAMPLES) expect(strictParseModel(view, model)).toMatchObject({ ok: true });
@@ -236,7 +236,10 @@ describe("the tenant.home model and examples", () => {
     // did not report, and carries the host's notice; the second reads nothing.
     const fields = TENANT_HOME_EXAMPLES.map((m) => Object.fromEntries(m.body.sections[0].fields.map((f) => [f.key, f.value])));
     expect(fields[0].month).toMatchObject({ t: "energy", synthetic: true });
-    expect(fields[0].monthNote).toEqual({ t: "text", text: "1 day missing" });
+    // The missing day by its date, as the example's month gives it.
+    const [missing] = EXAMPLE_MONTHS_SO_FAR.november.days.filter((d) => d.state === "no-data");
+    const named = formatLocalDate(new Date(`${missing.date}T12:00:00Z`), "en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+    expect(fields[0].monthNote).toEqual({ t: "text", text: `1 day missing: ${named}` });
     expect(TENANT_HOME_EXAMPLES[0].notice).toEqual(SYNTHETIC_NOTICE);
     expect(fields[1].month).toEqual({ t: "text", text: "No meter in use this month" });
     expect(TENANT_HOME_EXAMPLES[1].notice).toBeUndefined();
@@ -264,7 +267,7 @@ describe("the home's meters", () => {
       {
         key: "meters",
         label: "Meters",
-        value: { t: "text", text: "House meter · Primary meter; Shop meter · Primary meter · Shared with another unit, not only yours" },
+        value: { t: "text", text: "House meter; Shop meter · Shared with another unit, not only yours" },
       },
     ]);
     const keys = model.body.sections.flatMap((section) => section.fields.map((f) => f.key));
@@ -280,7 +283,7 @@ describe("the home's meters", () => {
     expect(meterLabel({ ...unnamed, componentId: null })).toBe("Consumption meter");
     expect(meterLabel({ ...unnamed, componentId: "  " })).toBe("Consumption meter");
     const model = buildTenantHomeModel({ ...HOME, meters: [byComponent] }, fmt, null);
-    expect(model.body.sections[1].fields[0].value).toEqual({ t: "text", text: "meter1 (Consumption meter) · Primary meter" });
+    expect(model.body.sections[1].fields[0].value).toEqual({ t: "text", text: "meter1 (Consumption meter)" });
     expect(JSON.stringify(model)).not.toContain("House meter");
   });
 
@@ -324,6 +327,40 @@ describe("monthSoFar: the home's month", () => {
     expect(monthSoFar(usageMonth({ kwh: 41.25, withoutData: 1 }, { stale: true }), o)).toEqual({
       value: fmt.energy(41_250, { digits: 1 }),
       note: "1 day missing · As read at 14:05.",
+    });
+  });
+
+  describe("names the days a month's total leaves out, since the home has no calendar (#238)", () => {
+    const days = (missing: string[], read: string[] = ["2026-11-02"]) =>
+      [...missing.map((date) => ({ date, state: "no-data" as const, kwh: null })), ...read.map((date) => ({ date, state: "data" as const, kwh: 2 }))].sort(
+        (a, b) => a.date.localeCompare(b.date)
+      );
+
+    it("names one missing day", () => {
+      expect(monthSoFar({ ...usageMonth({ kwh: 2, withoutData: 1 }), days: days(["2026-11-17"]) }, o).note).toBe("1 day missing: 17 Nov");
+    });
+
+    it("names two missing days in date order", () => {
+      expect(monthSoFar({ ...usageMonth({ kwh: 2, withoutData: 2 }), days: days(["2026-11-17", "2026-11-03"]) }, o).note).toBe(
+        "2 days missing: 3 Nov, 17 Nov"
+      );
+    });
+
+    it("names three, then says how many more", () => {
+      const missing = ["2026-11-03", "2026-11-07", "2026-11-09", "2026-11-11", "2026-11-12"];
+      expect(monthSoFar({ ...usageMonth({ kwh: 2, withoutData: 5 }), days: days(missing) }, o).note).toBe(
+        "5 days missing: 3 Nov, 7 Nov, 9 Nov and 2 more"
+      );
+    });
+
+    it("names the days when none has a figure", () => {
+      expect(monthSoFar({ ...usageMonth({ kwh: null, withoutData: 2 }), days: days(["2026-11-01", "2026-11-02"], []) }, o).note).toBe(
+        "No data for 2 days: 1 Nov, 2 Nov"
+      );
+    });
+
+    it("keeps the count alone when the days do not account for it", () => {
+      expect(monthSoFar({ ...usageMonth({ kwh: 2, withoutData: 2 }), days: days(["2026-11-17"]) }, o).note).toBe("2 days missing");
     });
   });
 

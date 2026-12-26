@@ -306,6 +306,7 @@ export const PAYMENTS_CASES: CaseModule = {
     return {
       orgId: ORG,
       users: { manager: await createTestUser({ email: EMAIL, role: "org_manager", scopeId: ORG }) },
+      people: [EMAIL],
     };
   },
 };

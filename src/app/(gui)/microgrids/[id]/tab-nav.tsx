@@ -25,8 +25,15 @@ import { microgridSetupHref } from "@/lib/microgrid-links";
 // Operations and Billing are not: they land on the metering.site-day and
 // billing.periods views, which the catch-all (gui)/[[...path]]/page.tsx serves
 // outside this layout, as it serves every billing page (a period's review
-// and history included), so a click on either leaves the header behind (and
-// nothing here renders on those pages). The Billing tab is never
+// and history included), so a click on either leaves this header behind.
+// On those two pages the shell's window bar draws the same three tabs, with
+// the page's own marked (sectionTabs in src/lib/gui/host/shared/legacy-view.ts,
+// #238); change the two lists together. The microgrid header itself (name,
+// address, time zone, Edit) stays on Setup only, on purpose: on Operations
+// and Billing the context path's microgrid crumb names the microgrid and the
+// window bar's tabs lead back to Setup, where it is edited, so those pages do
+// not repeat a header the shell already stands in for (#238 § 4 decided this
+// way). If the shell stops naming the microgrid there, revisit. The Billing tab here is never
 // highlighted, since no billing page renders this nav; it stays as Setup's
 // way to Billing. If a billing page or Operations is served under
 // microgrids/[id]/ again, revisit.
@@ -35,6 +42,15 @@ import { microgridSetupHref } from "@/lib/microgrid-links";
 // Setup links to its first sub-tab rather than the /setup index. Operations
 // keeps its own literal rather than microgridHref, so the tab named
 // Operations stays on that page if where a microgrid opens changes.
+//
+// Site checks (RFC #525) is a fourth tab, after Setup, drawn only when the
+// layout says the plugin is on for the microgrid's organization
+// (`siteChecks`): its pages are page.tsx pages under this layout, so this
+// nav is the way between them and Setup. The shell's window bar on
+// Operations and Billing does not draw it (sectionTabs keeps the three);
+// there the dock's "Site checks" entry (checks.runs, a legacy nav entry of
+// the plugin's contribution) leads to it. If sectionTabs gains it, change
+// the two lists together.
 //
 // Active-tab match: every tab uses `startsWith` on its segment, so nested
 // routes stay highlighted. The microgrid index highlights nothing;
@@ -46,17 +62,20 @@ const tabs = [
   { label: "Setup",      segment: "setup",      href: microgridSetupHref },
 ] as const;
 
-export function TabNav({ microgridId }: { microgridId: string }) {
+const siteChecksTab = { label: "Site checks", segment: "checks", href: (id: string) => `/microgrids/${id}/checks` } as const;
+
+export function TabNav({ microgridId, siteChecks = false }: { microgridId: string; siteChecks?: boolean }) {
   const pathname = usePathname();
   const base = `/microgrids/${microgridId}`;
+  const shown = siteChecks ? [...tabs, siteChecksTab] : tabs;
 
   return (
     <nav
-      className="flex space-x-1 overflow-x-auto border-b border-border"
+      className="flex space-x-1 overflow-x-auto border-b border-border print:hidden"
       role="tablist"
       aria-label="Microgrid sections"
     >
-      {tabs.map((tab) => {
+      {shown.map((tab) => {
         const href = tab.href(microgridId);
         const isActive = pathname.startsWith(`${base}/${tab.segment}`);
 

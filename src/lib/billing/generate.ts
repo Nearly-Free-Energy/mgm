@@ -659,7 +659,8 @@ export async function runGenerationFor(
   // (Q4=B, #173: the legacy reject was removed, and the upsert that wrote a
   // closed period went in #247). A per-bill regeneration (expectedBill)
   // refuses it under its write's lock (fn_regenerate_bill_with_audit); its
-  // callers refuse it first. A guarded
+  // callers refuse it first. The database refuses it whatever the path
+  // (20261212190000: a bill is issued at close and does not change). A guarded
   // whole-period run refuses it here, before the tariff pin, and again after
   // reading the meters, before the first write (6b below); each of its
   // writes checks it again under the period's lock

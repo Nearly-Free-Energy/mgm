@@ -131,6 +131,24 @@ const REFUSALS: Readonly<Record<string, Refusal>> = {
     status: 422,
     message: "The result cites evidence this investigation does not hold. The investigation is unchanged.",
   },
+  // The assistant's run record (20261130120000, ADR-009 decision 6). The
+  // database holds each assisted run to one per investigation and to a cap
+  // per organization per day; a stop never writes a failure code, so these
+  // are refusals of the step, with the investigation unchanged.
+  agent_run_exists: {
+    status: 409,
+    message:
+      "The assistant has already had its one run on this investigation. Continue it to store the standard result, or cancel it.",
+  },
+  agent_run_cap_reached: {
+    status: 409,
+    message:
+      "This organization has reached its limit of assisted runs for the day. Continue the investigation to store the standard result, or ask the assistant again later, on a new investigation.",
+  },
+  agent_run_not_running: {
+    status: 409,
+    message: "The assistant's run has already ended, so its record is not changed again.",
+  },
   // The shared evidence allowance is full (evidence § 8, Q5). It clears as
   // retention deletes, so the person retries later or cancels.
   evidence_budget_full: {

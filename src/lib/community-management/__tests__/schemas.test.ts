@@ -425,6 +425,23 @@ describe("each described route's schema keeps the route's own answers", () => {
     }
   });
 
+  it("PATCH /api/tenants/[id] takes a tax number: trimmed, null to clear, and at most 40 characters", async () => {
+    const set = await schemaAnswer(UpdateTenantBody, UPDATE_TENANT_REFUSALS, { tax_id: "  1000000001 " });
+    expect(set).toEqual({ answer: "accepted", data: { tax_id: "1000000001" } });
+
+    const cleared = await schemaAnswer(UpdateTenantBody, UPDATE_TENANT_REFUSALS, { tax_id: null });
+    expect(cleared).toEqual({ answer: "accepted", data: { tax_id: null } });
+
+    const atLimit = await schemaAnswer(UpdateTenantBody, UPDATE_TENANT_REFUSALS, { tax_id: "9".repeat(40) });
+    expect(atLimit.answer).toBe("accepted");
+
+    const tooLong = await schemaAnswer(UpdateTenantBody, UPDATE_TENANT_REFUSALS, { tax_id: "9".repeat(41) });
+    expect(tooLong.answer).toMatchObject({ status: 400, body: { code: "tenant_tax_id_too_long", reason: "tax_id_too_long" } });
+
+    const notText = await schemaAnswer(UpdateTenantBody, UPDATE_TENANT_REFUSALS, { tax_id: 1000000001 });
+    expect(notText.answer).toMatchObject({ status: 400, body: { code: "tenant_invalid_tax_id", reason: "invalid_tax_id" } });
+  });
+
   it("refuses an unknown key on PATCH /api/tenants/[id] before any field, naming the first", async () => {
     const { answer } = await schemaAnswer(UpdateTenantBody, UPDATE_TENANT_REFUSALS, { display_name: "", zz: 1, yy: 2 });
     expect(answer).toEqual({
@@ -579,7 +596,7 @@ const SHAPES: Record<string, Record<number, unknown>> = {
     },
   },
   UpdateTenantBody: {
-    1: {
+    2: {
       $schema: SCHEMA,
       type: "object",
       properties: {
@@ -599,6 +616,7 @@ const SHAPES: Record<string, Record<number, unknown>> = {
         address_postal_code: text("Postal code"),
         geography_notes: text("Geography notes"),
         account_number: limited(30, "Account number"),
+        tax_id: limited(40, "Tax number"),
         meter_serial: limited(50, "Meter serial"),
         primary_phone: { type: "string", minLength: 1, title: "Phone" },
         meter_type: { type: "string", minLength: 1, maxLength: 50, title: "Meter type" },
@@ -659,7 +677,8 @@ describe("pinned input versions", () => {
     ["RevokeTenantAccessBody", RevokeTenantAccessBody, REVOKE_TENANT_ACCESS_BODY_VERSION, "REVOKE_TENANT_ACCESS_BODY_VERSION"],
     ["EndTenantAppBody", EndTenantAppBody, END_TENANT_APP_BODY_VERSION, "END_TENANT_APP_BODY_VERSION"],
   ] as const)("%s matches the shape pinned for its version", (name, schema, version, constant) => {
-    expect(version).toBe(1);
+    // The version is the newest one this file pins a shape for.
+    expect(version).toBe(Number(Object.keys(SHAPES[name]).at(-1)));
     expect(
       JSON.parse(JSON.stringify(z.toJSONSchema(schema, { io: "input" }))),
       `The JSON Schema changed: bump ${constant} in src/lib/community-management/schemas.ts and pin the new shape in this file.`

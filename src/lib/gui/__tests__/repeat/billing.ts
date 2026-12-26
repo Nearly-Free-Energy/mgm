@@ -325,6 +325,7 @@ export const BILLING_CASES: CaseModule = {
         manager: await createTestUser({ email: EMAILS.manager, role: "org_manager", scopeId: ORG }),
         superAdmin: await createTestUser({ email: EMAILS.superAdmin, role: "super_admin" }),
       },
+      people: Object.values(EMAILS),
     };
   },
 };

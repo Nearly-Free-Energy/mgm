@@ -62,8 +62,14 @@ export interface GuiKit {
    */
   act(ref: ActionRef, options?: { initial?: Json }): Promise<ActionResult>;
   open(link: LinkRef): Promise<void>;
-  /** Renders all five kinds; a GUI may use it as its View. */
-  KitView: SyncComponent<ViewProps>;
+  /**
+   * Renders all five kinds; a GUI may use it as its View. A GUI whose shell
+   * draws the page view's title, subtitle, actions, links and tabs passes
+   * `headerInShell` for that view, so none is drawn twice. A GUI that draws
+   * a view as a section of another page, below that page's h1, passes
+   * `section`, so the view's title is an h2 rather than a second h1.
+   */
+  KitView: SyncComponent<ViewProps & { headerInShell?: boolean; section?: boolean }>;
   /** The fallback for a kind a GUI does not know. */
   RawView: SyncComponent<ViewProps>;
   SignOut: ComponentType<{ className?: string }>;

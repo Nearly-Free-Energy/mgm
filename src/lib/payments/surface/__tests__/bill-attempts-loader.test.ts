@@ -28,7 +28,7 @@ const fmt = createFmt({ locale: "en-GB" });
 const PERIOD_ROW = { id: PERIOD, microgrid_id: MG, start_date: "2026-10-01", end_date: "2026-10-31", timezone: null };
 const MICROGRID = { id: MG, name: "North site", currency: "UGX", timezone: "Africa/Kampala" };
 const BILLS = [
-  { id: B2, total_amount: "3000", payment_status: "paid", tenants: { display_name: "Kato" } },
+  { id: B2, total_amount: "3000", payment_status: "paid", tenants: { display_name: "Kato", unit_label: "Unit 3" } },
   { id: B1, total_amount: 5000, payment_status: "unpaid", tenants: [{ display_name: " Akello " }] },
 ];
 const HISTORY = {
@@ -101,7 +101,8 @@ describe("the index", () => {
     const out = await loadBillAttempts(req(client));
     expect(out.ok && out.model.body.rows.map((r) => [r.id, r.cells.tenant.text])).toEqual([
       [B1, "Akello"],
-      [B2, "Kato"],
+      // The unit label beside the name (#238).
+      [B2, "Kato · Unit 3"],
     ]);
     expect(composePayments).not.toHaveBeenCalled();
     const bills = calls.find((c) => c.table === "billing_line_items")!;

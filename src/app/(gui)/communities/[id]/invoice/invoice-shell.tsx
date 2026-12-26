@@ -375,9 +375,9 @@ export function InvoiceShell({
         <p className="text-caption font-semibold uppercase tracking-wide text-muted-foreground">
           Invoice
         </p>
-        <h3 className="text-lg font-semibold text-foreground">
+        <h1 className="text-title font-semibold text-foreground">
           Configure {communityName}&apos;s invoice template
-        </h3>
+        </h1>
         <p className="mt-1 text-xs text-muted-foreground">
           Branding, seller details, and tax/payment copy that appear on every
           PDF bill for this community.
@@ -422,8 +422,8 @@ export function InvoiceShell({
         </Field>
       </Section>
 
-      {/* Section: Seller Details */}
-      <Section title="Seller Details">
+      {/* Section: Seller details */}
+      <Section title="Seller details">
         <Field
           id="legal-name"
           label="Legal name"
@@ -766,7 +766,7 @@ function Section({
   return (
     <section className="rounded-md border border-border bg-card p-5 shadow-elev-1">
       <div className="mb-4 flex items-center justify-between">
-        <h4 className="text-sm font-semibold text-foreground">{title}</h4>
+        <h2 className="text-sm font-semibold text-foreground">{title}</h2>
         {collapsible && (
           <button
             type="button"

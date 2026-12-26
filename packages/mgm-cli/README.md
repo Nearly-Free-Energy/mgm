@@ -72,7 +72,7 @@ standard output. Prompts and progress always go to standard error.
 | `mgm view <link>` | Shows a view, such as `/` (Today) or a link another command printed | `--org <id>` |
 | `mgm actions` | Lists the actions in an organization, or on records, and whether each is available | `--org <id>`, or `--entity <kind>:<id>` up to four times |
 | `mgm signals` | Shows what needs attention in an organization, and which sources did not answer | `--org <id>` |
-| `mgm search <query>` | Searches: `@<text>` for places and people, `#<text>` for records | `--org <id>` |
+| `mgm search <query>` | Searches: `@<text>` for places, `#<text>` for records | `--org <id>` |
 | `mgm open <link>` | Prints a link's full address and opens it in your browser | `--print` only prints |
 | `mgm do <action>` | Runs an action as you, with its confirmation step on this terminal ([below](#running-an-action-mgm-do)) | `--entity <kind>:<id>` or `--org <id>`, or `--from <link>` with `--param <name>=<value>` and `--label <text>`; `--input <json>` or `--input-file <path>`; `--file <path>`; `--yes` |
 | `mgm mcp` | Runs the assistant bridge, a local MCP server for your own assistant | `--url` picks the installation |
@@ -265,8 +265,11 @@ organization; with `--json` it prints `{ installation, href, url, opened }`.
   source unchecked is not "nothing needs you", and it says so. When MGM
   checked no source at all (no watcher, or every watcher's plugin off), it
   says that nothing was checked.
-- `mgm search <query>` takes the page's prefixes: `@` for places and people,
-  `#` for records. Quote a `#` query (`mgm search "#INV-12"`), since some
+- `mgm search <query>` takes the page's prefixes: `@` for places, `#` for
+  records. Today `@` finds communities and microgrids, and `#`
+  tenants, edges, devices and billing periods, each by its name as shown
+  (a period also by its dates and microgrid); no plugin searches people
+  yet (#415). Quote a `#` query (`mgm search "#north"`), since some
   shells read `#` as a comment. A search answer does not name its
   organization, so `mgm` reads the manifest first, searches in the
   organization it names, and says which. With `--org` it checks the
@@ -692,11 +695,37 @@ MGM sends nothing for an organization unless an organization manager has
 turned the assistant on for it (Settings, Plugins); it is off by default.
 
 That switch holds at MGM's routes and at the bridge, which reads only
-through them, not at the database: an agent token reads through the database
-API whatever the switch says, which is no more than you could already read
-(ADR-008, Consequences). An installation that wants no assistant at all
-removes the agent client from MGM's table of clients; `mgm login --agent`
-then says the installation lists no app for the assistant bridge.
+through them. At the database API an agent token does not run as you: it
+runs as a role of its own, `mgm_agent`, which reads only the tables and
+columns MGM's migrations grant to it by name and is granted no write
+(ADR-008 decisions 7 and 8). There it reads:
+
+- whatever the switch says: your own role rows, the id and name of the
+  organizations you can reach, and whether a plugin is on for an
+  organization;
+- only in organizations you can reach where the assistant is on: the id and
+  name of their communities, microgrids and edges, each with the id of its
+  parent;
+- only for units you rent yourself, in organizations where both the
+  assistant and the tenant app are on: the unit's meter assignments; each of
+  those meters' id, edge, type and component id; and, through two functions,
+  the tenant's name and unit label, the microgrid's name, time zone and
+  currency, and the days a meter is also another unit's. Of the unit's own
+  row it reads the id and microgrid id alone, and only for a person who is
+  also staff there.
+
+It reads no tenant's phone or notes, no device's name or configuration, no
+address, no connection setting, no reading, bill or payment. A staff
+member's agent token reads no unit, meter assignment or device except those
+of units the person rents. All of this is less than your own browser
+session reads (ADR-008, Consequences).
+`src/lib/supabase/__tests__/agent_role.test.ts` lists every grant and
+policy the role has, and fails when a migration adds one without listing it
+there.
+
+An installation that wants no assistant at all removes the agent client
+from MGM's table of clients; `mgm login --agent` then says the installation
+lists no app for the assistant bridge.
 
 ## Errors
 

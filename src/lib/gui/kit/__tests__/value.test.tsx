@@ -24,6 +24,8 @@ describe("Value", () => {
   it("links a reference that carries a page", () => {
     show({ t: "ref", ref: { kind: "microgrid", id: "m", label: "Site", href: "/microgrids/m" }, text: "Site" });
     expect(screen.getByRole("link", { name: "Site" }).getAttribute("href")).toBe("/microgrids/m");
+    // globals.css gives an inline-flex link 44px on a touch screen; a bare one is a line of text.
+    expect(screen.getByRole("link", { name: "Site" }).className.split(/\s+/)).toEqual(expect.arrayContaining(["inline-flex", "text-primary"]));
   });
 
   it("marks calculated and generated values", () => {

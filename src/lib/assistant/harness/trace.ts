@@ -44,7 +44,7 @@ export const traceEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("gate_denied"), step }),
   z.strictObject({ kind: z.literal("adapter_failed"), step }),
   z.strictObject({ kind: z.literal("proposal_invalid"), step }),
-  /** The proposal itself is the outcome's, and is checked by the database before it is stored. */
+  /** The proposal itself is the outcome's; the database checks its form and citations before it is stored. */
   z.strictObject({ kind: z.literal("proposed_result"), step }),
 ]);
 

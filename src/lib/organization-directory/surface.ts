@@ -41,6 +41,21 @@ import "server-only";
  * anyone, as billing's failed and refunded transitions do
  * (../billing/surface/period-review.ts); the catalog lists it available.
  * A new action here follows the same rule.
+ *
+ * Workers (#462; RFC #398 § 4.12, open question 5). The workers view
+ * (`org.workers`, ./workers-model.ts) is the installation's (`scope:
+ * "installation"`), for a super admin, and reached from system navigation
+ * by super admins only. It lists every worker with its pause, its newest
+ * run and its flags. Pausing and resuming a duty are installation actions
+ * (`installation: "only"`), human-only and "safe", which the view offers
+ * on each duty's row, prefilled with its job's name (the host lets an
+ * installation view link its own plugin's installation actions,
+ * src/lib/gui/host/shared/merge-actions.ts). They belong to this core
+ * plugin, not to a job's plugin, because a duty may run while its plugin
+ * is off and the host disables an off plugin's actions. `org.worker` is a
+ * worker, by its id; the installation holds a duty, and an organization
+ * worker resolves to its organization (./surface/workers.ts). No action
+ * binds it yet: it is the actions' target, and the kind of each row.
  */
 import type { ActionDef, Contribution } from "@/lib/gui/surface";
 import { ORGANIZATION_DIRECTORY_PLUGIN_NAME } from "@/lib/plugins/bundled";
@@ -53,6 +68,10 @@ import {
   DeleteOrganizationBody,
   END_USER_APP_BODY_VERSION,
   EndUserAppBody,
+  PAUSE_WORKER_BODY_VERSION,
+  PauseWorkerBody,
+  RESUME_WORKER_BODY_VERSION,
+  ResumeWorkerBody,
   INVITE_USER_BODY_VERSION,
   InviteUserBody,
   REMOVE_EMAIL_SENDER_BODY_VERSION,
@@ -86,9 +105,20 @@ import {
   userInInstallation,
   userOrganization,
 } from "./surface/users";
+import { loadWorkers, workerInInstallation, workerOrganization } from "./surface/workers";
 import { loadToday } from "./today";
 import { TODAY_EXAMPLES } from "./today-examples";
 import { TODAY_KEYS, TODAY_TITLE, TODAY_VIEW } from "./today-model";
+import { WORKERS_EXAMPLES } from "./workers-examples";
+import {
+  PAUSE_WORKER_ACTION,
+  RESUME_WORKER_ACTION,
+  WORKER_KIND,
+  WORKERS_KEYS,
+  WORKERS_PATH,
+  WORKERS_TITLE,
+  WORKERS_VIEW,
+} from "./workers-model";
 
 /** A person, by account id: the id the user routes' paths name. */
 export const USER_KIND = "org.user";
@@ -356,6 +386,47 @@ const ACTIONS: ActionDef[] = [
     prepareWithValues: true,
     ...SHARED,
   },
+
+  // ── Workers ──
+  // A duty is no organization's (RFC #398 § 4.1), so both bind nothing and
+  // name the duty by its job; a super admin alone is offered them, as
+  // fn_worker_pause and fn_worker_resume allow no one else a duty. Confirm:
+  // a paused duty stops keeping its bound until it resumes or its pause
+  // ends; nothing is deleted, so a write. "Safe": pausing a duty already
+  // paused, or resuming one that is not, changes nothing and writes no
+  // event (20261209100000 header item 4), as repeat/organization-directory.ts
+  // sends them to show. If either function comes to move an active
+  // pause's end, revisit "safe".
+  {
+    id: PAUSE_WORKER_ACTION,
+    title: "Pause worker",
+    target: WORKER_KIND,
+    input: PauseWorkerBody,
+    inputVersion: PAUSE_WORKER_BODY_VERSION,
+    method: "POST",
+    path: "/api/mgm/workers/pause",
+    bind: {},
+    installation: "only",
+    risk: "write",
+    confirm: "confirm",
+    repeat: "safe",
+    ...SHARED,
+  },
+  {
+    id: RESUME_WORKER_ACTION,
+    title: "Resume worker",
+    target: WORKER_KIND,
+    input: ResumeWorkerBody,
+    inputVersion: RESUME_WORKER_BODY_VERSION,
+    method: "POST",
+    path: "/api/mgm/workers/resume",
+    bind: {},
+    installation: "only",
+    risk: "write",
+    confirm: "confirm",
+    repeat: "safe",
+    ...SHARED,
+  },
 ];
 
 export const ORGANIZATION_DIRECTORY_SURFACE: Contribution = {
@@ -377,6 +448,7 @@ export const ORGANIZATION_DIRECTORY_SURFACE: Contribution = {
       needs: [],
       legacy: true,
     },
+    { id: "org.workers", title: WORKERS_TITLE, icon: "live", group: "system", order: 50, audience: "super-admin", view: WORKERS_VIEW },
   ],
   views: [
     {
@@ -395,7 +467,24 @@ export const ORGANIZATION_DIRECTORY_SURFACE: Contribution = {
       examples: TODAY_EXAMPLES,
       load: loadToday,
     },
+    {
+      id: WORKERS_VIEW,
+      kind: "collection",
+      path: WORKERS_PATH,
+      params: {},
+      // The installation's, for a super admin: its loader refuses anyone
+      // else (./surface/workers.ts). No `agent`: an installation view has no
+      // organization whose assistant gate could be asked.
+      scope: "installation",
+      cost: "db",
+      declares: { keys: WORKERS_KEYS },
+      examples: WORKERS_EXAMPLES,
+      load: loadWorkers,
+    },
   ],
   actions: ACTIONS,
-  entities: [{ kind: USER_KIND, organizationOf: userOrganization, heldByInstallation: userInInstallation }],
+  entities: [
+    { kind: USER_KIND, organizationOf: userOrganization, heldByInstallation: userInInstallation },
+    { kind: WORKER_KIND, organizationOf: workerOrganization, heldByInstallation: workerInInstallation },
+  ],
 };

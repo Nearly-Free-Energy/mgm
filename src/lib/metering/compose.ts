@@ -19,6 +19,8 @@ import { requireOrganizationAudience } from "@/lib/runtime/services";
 import { FixtureMeteringProvider, type FixtureReading } from "./fixture-provider";
 import { MeteringRegistry } from "./registry";
 import { MeteringCapability } from "./capability";
+import { MONITORING_EVALUATE_JOB } from "@/lib/runtime/worker-jobs";
+import { createMeteringSiteReader } from "./site-reader";
 import { createOpenEmsConnection } from "./infrastructure/openems-connection";
 import { createSupabaseMeteringRepository } from "./infrastructure/supabase-repository";
 import "./scope";
@@ -45,18 +47,46 @@ export type MeteringPluginConfig = {
   repository: MeteringRepository;
   /** Fixture registration is opt-in and only used by tests/demos. */
   fixtureReadings?: readonly FixtureReading[];
+  /**
+   * In the monitoring-evaluate job's worker scope only: the microgrids the
+   * run took for the scope's organization, the only ones the site reader
+   * answers for (./site-reader.ts).
+   */
+  siteReaderMicrogrids?: readonly string[];
 };
 
 /**
  * The metering capability plugin. Loaded into a request scope; unloads (and
  * deactivates the capability) when the request's `mgmRequest` goes away.
+ *
+ * In a worker scope it loads only for Monitoring's scheduled check
+ * (MONITORING_EVALUATE_JOB, RFC #454 § 5.1), and there it provides one
+ * narrow service, `meteringSiteReader`, bound to the scope's client (the
+ * job's service client) and to the microgrids the run took, and nothing
+ * else: the capability, which needs a person, is not provided into a
+ * worker scope. Any other worker job is refused by
+ * requireOrganizationAudience. If another job needs Metering, give it its
+ * own narrow service and name the job here.
  */
 export const MeteringPlugin = {
   name: METERING_PLUGIN_NAME,
   inject: ["mgmRequest", "meteringProviders"],
   apply(ctx: Context, config: MeteringPluginConfig) {
     const request = ctx.mgmRequest;
-    requireOrganizationAudience(request, "Metering");
+    requireOrganizationAudience(request, "Metering", { workerJobs: [MONITORING_EVALUATE_JOB] });
+    if (request.audience === "worker") {
+      ctx.provide(
+        "meteringSiteReader",
+        createMeteringSiteReader({
+          client: request.supabase,
+          organizationId: request.organizationId,
+          microgridIds: config.siteReaderMicrogrids ?? [],
+          providers: ctx.meteringProviders,
+          repository: config.repository,
+        })
+      );
+      return;
+    }
     if (!request.userId) throw new Error("Metering requires an authenticated user");
     const scope: MeteringScope = {
       organizationId: request.organizationId,

@@ -2,8 +2,9 @@ import "server-only";
 
 /**
  * Search for interfaces (GET /api/gui/search): the person's query goes to
- * every contributed search of its prefix ("@" places and people, "#"
- * records) in their organization.
+ * every contributed search of its prefix ("@" places, "#" records) in their
+ * organization. What each prefix finds today is in docs/cordis-runtime.md;
+ * "@" is meant for people too, once a person has an entity kind and a page.
  *
  * Each search runs only while its plugin is enabled for the organization
  * (./gate-state.ts), on its own request and client of the person's session
@@ -71,7 +72,9 @@ async function find(ctx: HostContext, organizationId: string, entry: RegisteredS
 /**
  * Hits for `q` from every search of `prefix`, in the organization `org`
  * names when the person can see it, otherwise their first (./organization.ts).
- * Searches answer in registration order; a record two searches return is
+ * The answer takes each search's hits in turn, in registration order (the
+ * first hit of each, then the second of each, and so on), so a search with
+ * many hits cannot crowd out another's best; a record two searches return is
  * kept once.
  */
 export async function runSearch(
@@ -99,13 +102,19 @@ export async function runSearch(
       .filter((entry) => entry.prefix === prefix)
       .map(async (entry) => ((await gate(entry.plugin).catch(() => null))?.ok ? find(ctx, orgId, entry, q) : null)),
   );
+  const lists = answers.map((a) => a ?? []);
+  const longest = Math.max(0, ...lists.map((list) => list.length));
   const seen = new Set<string>();
   const hits: EntityHit[] = [];
-  for (const hit of answers.flatMap((a) => a ?? [])) {
-    const key = `${hit.kind} ${hit.id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    hits.push(hit);
+  for (let i = 0; i < longest && hits.length < MAX_HITS; i++) {
+    for (const list of lists) {
+      const hit = list[i];
+      if (!hit || hits.length === MAX_HITS) continue;
+      const key = `${hit.kind} ${hit.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      hits.push(hit);
+    }
   }
-  return { ok: true, value: hits.slice(0, MAX_HITS) };
+  return { ok: true, value: hits };
 }

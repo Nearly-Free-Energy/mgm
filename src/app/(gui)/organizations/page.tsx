@@ -13,7 +13,7 @@ import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages"
  *   - super_admin: sees all organizations
  *   - org_manager: sees only their own org (RLS filters the SELECT)
  *
- * "+ Add Organization" button renders only for super_admin. Empty-state copy
+ * "+ Add organization" button renders only for super_admin. Empty-state copy
  * diverges: super_admin gets a CTA; org_manager with zero visible orgs gets a
  * pointer to contact their administrator.
  */
@@ -68,7 +68,7 @@ export default async function OrganizationsPage({
               </p>
               <AddEntityButton
                 entity="organization"
-                label="+ Add the first Organization"
+                label="+ Add the first organization"
               />
             </>
           ) : (

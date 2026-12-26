@@ -274,3 +274,65 @@ describe("getMicrogridEmsConfig — Keycloak bearer token (issue #4)", () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 });
+
+describe("getMicrogridEmsConfig — the caller's deadline (#456 review note 4)", () => {
+  /** A client whose every query and RPC records the signal it was bounded by. */
+  function signalledClient(row: Record<string, unknown>) {
+    const bounded: string[] = [];
+    const chain = (table: string) => {
+      const q = {
+        select: () => q,
+        eq: () => q,
+        not: () => q,
+        abortSignal: (signal: AbortSignal) => {
+          bounded.push(`${table}:${signal === controller.signal}`);
+          return q;
+        },
+        maybeSingle: async () => ({ data: row, error: null }),
+        then: (resolve: (value: unknown) => unknown) => resolve({ count: 1, error: null }),
+      };
+      return q;
+    };
+    const controller = new AbortController();
+    const client = { from: (table: string) => chain(table), rpc: vi.fn() } as unknown as SupabaseClient;
+    return { client, bounded, controller };
+  }
+
+  it("bounds every read and decrypt with the caller's signal", async () => {
+    const { client, bounded, controller } = signalledClient({
+      id: MICROGRID_ID,
+      ems_type: "direct_url",
+      ems_backend_url: "https://example.invalid",
+      ems_basic_auth_username: null,
+    });
+    const decryptSignals: boolean[] = [];
+    decryptRpc.mockImplementation(() => {
+      const answer = Promise.resolve({ data: "PLAINTEXT-SECRET", error: null });
+      return Object.assign(answer, {
+        abortSignal: (signal: AbortSignal) => {
+          decryptSignals.push(signal === controller.signal);
+          return answer;
+        },
+      });
+    });
+
+    const cfg = await getMicrogridEmsConfig(client, MICROGRID_ID, { signal: controller.signal });
+
+    expect(cfg).toMatchObject({ type: "direct_url", token: "PLAINTEXT-SECRET" });
+    // The config row, the Keycloak row, the token probe and the decrypt's own row read.
+    expect(bounded.length).toBeGreaterThanOrEqual(3);
+    expect(bounded.every((entry) => entry.endsWith(":true"))).toBe(true);
+    expect(decryptSignals).toEqual([true]);
+  });
+
+  it("leaves every read unbounded for a caller that gives no signal", async () => {
+    const { client, bounded } = signalledClient({
+      id: MICROGRID_ID,
+      ems_type: "direct_url",
+      ems_backend_url: "https://example.invalid",
+      ems_basic_auth_username: null,
+    });
+    await getMicrogridEmsConfig(client, MICROGRID_ID);
+    expect(bounded).toEqual([]);
+  });
+});

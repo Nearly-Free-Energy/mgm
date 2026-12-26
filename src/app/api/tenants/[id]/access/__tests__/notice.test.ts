@@ -68,10 +68,6 @@ vi.mock("@/lib/supabase/service", () => ({
   createServiceClient: () => ({
     auth: {
       admin: {
-        listUsers: async () => ({
-          data: { users: [{ id: ACCOUNT_ID, email: "renter@example.test" }] },
-          error: null,
-        }),
         createUser: async () => {
           throw new Error("An existing account must not be created again");
         },
@@ -87,9 +83,15 @@ vi.mock("@/lib/supabase/service", () => ({
         return { data: ACCESS_ID, error: null };
       }
       if (fn === "fn_organization_email_sender_password") return { data: "org-sender-password", error: null };
+      if (fn === "fn_auth_account_by_email") return { data: ACCOUNT_ID, error: null };
+      if (fn === "fn_tenant_access_notice_claim") return { data: true, error: null };
       throw new Error(`Unexpected RPC on the service client: ${fn}`);
     },
     from: (table: string) => {
+      if (table === "user_roles") {
+        const chain = { select: () => chain, eq: () => chain, neq: () => chain, limit: async () => ({ data: [], error: null }) };
+        return chain;
+      }
       if (table !== "organization_email_senders") {
         throw new Error(`Unexpected table on the service client: ${table}`);
       }

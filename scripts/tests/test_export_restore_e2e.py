@@ -41,8 +41,8 @@ Two databases, given as connection strings for their `postgres` role:
                          (`npx supabase db reset --workdir <dir>`) before the
                          next run.
 
-The programs, on PATH: psql, pg_dump and pg_dumpall of at least the servers'
-major version, age, age-keygen, jq, tar, gzip and sha256sum.
+The programs, on PATH: psql, pg_dump and pg_dumpall of the servers' major
+version, neither older nor newer (the export refuses any other, #296), age, age-keygen, jq, tar, gzip and sha256sum.
 
 Without both variables the tests are skipped, unless MGM_TEST_REQUIRE_DATABASE=1
 is set, as in the Test workflow: then a missing variable, program or database
@@ -354,9 +354,15 @@ BEGIN
   PERFORM fn_record_line_item_with_audit(v_closed, v_neighbour, NULL, 4, 50, 54,
     '[{{"label": "T1", "kwh": 4, "amount": 400}}]', 900, 'manual',
     v_user, 'meter unreadable', v_user, '{{}}', v_tariff, 'human', NULL);
-  -- The bill is rendered, which numbers it as the application does.
+  -- Both bills hold a 2026 number before the close. Closing numbers a bill
+  -- that has none in the year of the day it runs (20261212100000), so
+  -- numbering them here keeps every number of this fixture in 2026 whatever
+  -- day the test runs. A signed-in person cannot write a number
+  -- (trg_billing_line_item_issue_guard), so the owner does.
+  RESET ROLE;
   UPDATE billing_line_items SET invoice_number = '{prefix}-2026-' || lpad(fn_next_invoice_number(v_community, 2026)::text, 5, '0')
-  WHERE id = v_item.id AND invoice_number IS NULL;
+  WHERE billing_period_id = v_closed AND invoice_number IS NULL;
+  SET ROLE authenticated;
   -- Closed against its own review, as the close route does (#201).
   PERFORM fn_close_billing_period(v_closed, r->>'digest',
     ARRAY(SELECT jsonb_array_elements_text(r->'acknowledgements')))
@@ -393,9 +399,9 @@ SELECT jsonb_build_object(
 """
 
 # Billing in the source after the export: the open period's bill, which the
-# export holds without a number, is rendered, and a bill the export does not
-# hold is recorded and rendered. Each rendering takes the next number, as the
-# application does.
+# export holds without a number, is numbered, and a bill the export does not
+# hold is recorded and numbered. Each takes the next number, as issuing a
+# bill does.
 AFTER_EXPORT = """
 DO $after$
 DECLARE
@@ -412,13 +418,15 @@ BEGIN
 
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_user::text, 'role', 'authenticated')::text, true);
   SET ROLE authenticated;
-  UPDATE billing_line_items SET invoice_number = '{prefix}-2026-' || lpad(fn_next_invoice_number(v_community, 2026)::text, 5, '0')
-  WHERE billing_period_id = v_open AND invoice_number IS NULL;
   SELECT * INTO v_new FROM fn_record_line_item_with_audit(v_open, v_neighbour, NULL, 2, 54, 56,
     '[{{"label": "T1", "kwh": 2, "amount": 200}}]', 700, 'edge', NULL, NULL, v_user, '{{}}', v_tariff, 'human', NULL);
+  RESET ROLE;
+  -- Numbered by the owner, in 2026, in place of the close that would number
+  -- them in the year of the day the test runs.
+  UPDATE billing_line_items SET invoice_number = '{prefix}-2026-' || lpad(fn_next_invoice_number(v_community, 2026)::text, 5, '0')
+  WHERE billing_period_id = v_open AND id <> v_new.id AND invoice_number IS NULL;
   UPDATE billing_line_items SET invoice_number = '{prefix}-2026-' || lpad(fn_next_invoice_number(v_community, 2026)::text, 5, '0')
   WHERE id = v_new.id;
-  RESET ROLE;
 END
 $after$;
 """
@@ -793,9 +801,13 @@ class ExportRestoreEndToEndTests(unittest.TestCase):
         self.assertEqual(psql_json(self.target, query), source)
 
     def test_target_schedules_no_jobs(self):
-        query = "SELECT count(*) FROM cron.job WHERE jobname = 'mgm-payments-reconcile'"
-        self.assertEqual(psql_value(self.source, query), "1")
-        self.assertEqual(psql_value(self.target, query), "0")
+        # Each job the migrations schedule on the source: the export carries
+        # no pg_cron data, so the target holds none until the cutover.
+        for job in ("mgm-payments-reconcile", "mgm-notifying-deliver", "mgm-monitoring-evaluate", "mgm-erpnext-sync"):
+            query = f"SELECT count(*) FROM cron.job WHERE jobname = '{job}'"
+            with self.subTest(job=job):
+                self.assertEqual(psql_value(self.source, query), "1")
+                self.assertEqual(psql_value(self.target, query), "0")
 
     def test_dropping_the_migration_history_refuses_one_that_lists_migrations(self):
         drop = fill(runbook_command("dropping an empty migration history", "DROP SCHEMA supabase_migrations"), {})
@@ -814,7 +826,7 @@ class ExportRestoreEndToEndTests(unittest.TestCase):
             bill: self.source_numbers[bill] for bill, number in self.target_numbers_at_restore.items()
             if number is None and self.source_numbers.get(bill)
         }
-        # Only the open period's bill: not the one numbered before the export,
+        # Only the open period's bill: not the ones numbered before the export,
         # nor the one recorded after it, which the target does not hold.
         self.assertEqual(len(expected), 1, expected)
         self.assertEqual(len(self.source_numbers), len(self.target_numbers_at_restore) + 1)
@@ -827,7 +839,9 @@ class ExportRestoreEndToEndTests(unittest.TestCase):
         self.assertEqual(self.target_numbers_after, {**self.target_numbers_at_restore, **listed})
 
     def test_runbook_counter_query_reads_the_highest_number_issued(self):
-        self.assertEqual(self.issued, 3)
+        # Two bills of the closed period, then the open period's bill and the
+        # one recorded after the export.
+        self.assertEqual(self.issued, 4)
         self.assertIn([self.community, "2026", str(self.issued)], self.source_counters)
 
     def test_runbook_counter_move_skips_every_number_issued_and_never_moves_back(self):

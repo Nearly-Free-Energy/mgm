@@ -24,7 +24,7 @@ const TODAY = {
   title: "Today",
   body: { columns: [{ key: "title", label: "Signal", type: "text", priority: 1 }], rows: [], empty: { title: "Nothing needs you right now." } },
   attached: [
-    { view: "billing.current-periods", title: "Current billing periods", href: PERIODS, hint: "tile" },
+    { view: "billing.current-periods", title: "Latest billing periods", href: PERIODS, hint: "tile" },
     { view: "metering.site-day", title: "Operations", href: OPERATIONS, hint: "tile" },
   ],
 } as unknown as ViewModel;
@@ -33,7 +33,7 @@ const CURRENT_PERIODS = {
   ...base,
   view: "billing.current-periods",
   kind: "collection",
-  title: "Current billing periods",
+  title: "Latest billing periods",
   body: {
     columns: [{ key: "microgrid", label: "Microgrid", type: "text", priority: 1 }],
     rows: [{ id: "m1", href: "/microgrids/m1/billing", cells: { microgrid: { t: "text", text: "Kasana East" } }, actions: [] }],
@@ -51,7 +51,7 @@ describe("Gridtop: tiles on Today", () => {
     await waitFor(() => expect(within(region).queryAllByRole("status", { busy: true })).toHaveLength(0));
     expect(within(region).queryByRole("link", { name: "Kasana East" })).toBeTruthy();
     expect(region.querySelector('[data-gui-tile="metering.site-day"]')?.textContent).not.toContain("Kasana East");
-    expect(within(region).getByRole("link", { name: "Open Current billing periods" }).getAttribute("href")).toBe(PERIODS);
+    expect(within(region).getByRole("link", { name: "Open Latest billing periods" }).getAttribute("href")).toBe(PERIODS);
     expect(within(region).getByRole("link", { name: "Open Operations" }).getAttribute("href")).toBe(OPERATIONS);
     expect([...log.loadView].sort()).toEqual([OPERATIONS, PERIODS].sort());
     // The tiles are drawn on the page, not listed again as related views.

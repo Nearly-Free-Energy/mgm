@@ -21,6 +21,7 @@ describe("safeReturnPath", () => {
     ["javascript:alert(1)"],
     ["//evil.example/"],
     ["/\\evil.example"],
+    ["\\\\evil"],
     ["/\t/evil.example"],
     ["/\n/evil.example"],
     ["/ /evil.example"],

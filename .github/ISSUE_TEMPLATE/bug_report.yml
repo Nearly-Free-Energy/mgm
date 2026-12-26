@@ -1,0 +1,63 @@
+name: Bug report
+description: Something in MGM does not do what the documentation or the interface says it does.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting this. Two things first:
+
+        - **A security vulnerability never goes here.** An issue is public. Report it privately, as [SECURITY.md](https://github.com/Nearly-Free-Energy/mgm/blob/main/SECURITY.md) describes.
+        - **Synthetic data only.** No customer or tenant names, phone numbers, addresses, credentials, tokens or installation addresses, in text or in screenshots.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The shortest sequence that shows the problem, starting from a page or a command.
+      placeholder: |
+        1. Open ...
+        2. Choose ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MGM version
+      description: The release (such as v0.0.11) or the commit on main.
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: How MGM is running
+      options:
+        - Local development (setup.sh)
+        - Local Docker stack (setup.sh --docker)
+        - A release asset on Vercel with Supabase Cloud
+        - Something else (say what below)
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Where you saw it
+      multiple: true
+      options:
+        - Browser
+        - The mgm command line
+        - An assistant through mgm mcp
+        - The API
+        - Setup, build or tests
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Error codes, log lines or a screenshot, with nothing private in them.

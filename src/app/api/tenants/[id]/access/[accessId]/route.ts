@@ -104,9 +104,13 @@ export async function DELETE(
       _access_id: accessId,
     });
     if (error) {
-      const { code, message } = error as { code?: string; message?: string };
+      // fn_tenant_access_revoke names its two P0002 refusals in DETAIL
+      // (20261205100000, #227), so a reworded message changes nothing here.
+      // A P0002 with any other DETAIL is read as the access being gone; if
+      // the function gains a third P0002, map it here.
+      const { code, details } = error as { code?: string; details?: string };
       if (code === "42501") return forbidden();
-      if (code === "P0002" && message === "Tenant not found.") return tenantNotFound();
+      if (code === "P0002" && details === "tenant_not_found") return tenantNotFound();
       if (code === "P0002") {
         return NextResponse.json(
           { error: "This address no longer has access to this unit.", code: "access_not_found" },

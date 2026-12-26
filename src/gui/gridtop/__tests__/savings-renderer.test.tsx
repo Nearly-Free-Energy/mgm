@@ -210,6 +210,13 @@ const TOUCH = "gt:pointer-coarse:min-h-11";
 describe("the savings table's own controls", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("keeps its visible heading, and no h1, under the day", () => {
+    render(<SavingsView model={READY} kit={fakeKit(null)} />);
+    expect(screen.getByRole("heading", { level: 2, name: "What the site saved" })).toBeTruthy();
+    expect(screen.getByRole("table").closest("section")!.getAttribute("aria-labelledby")).toBe(screen.getByRole("heading", { level: 2 }).id);
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  });
+
   it("draws nothing of its own under the day when unavailable, and says where the reason is on its own page", () => {
     const { unmount } = render(<SavingsView model={UNAVAILABLE} kit={fakeKit(null)} />);
     expect(screen.queryByText(/The Operations day says why/)).toBeNull();
@@ -315,6 +322,20 @@ describe("the savings page in the shell", () => {
     expect(screen.getAllByRole("button", { name: POKE_LABEL })).toHaveLength(1);
     expect(within(bar).getByRole("button", { name: POKE_LABEL })).toBeTruthy();
     expect(screen.getAllByRole("link", { name: "More" })).toHaveLength(1);
+  });
+
+  // #238: the window bar shows the title, so the page's h1 is for screen
+  // readers only and no heading in the page repeats it, in every state.
+  it.each([
+    ["ready", READY, "Since start"],
+    ["setup", SETUP, "Count what the site saves"],
+    ["unavailable", UNAVAILABLE, "The savings cannot be worked out for this microgrid right now. The Operations day says why."],
+  ] as const)("shows its title once, in the window bar, with one h1 on its own page: %s", async (_, m, shows) => {
+    await page(m, shows);
+    const bar = document.querySelector<HTMLElement>("[data-window-bar]")!;
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => [h.textContent, h.className])).toEqual([["What the site saved", "gt:sr-only"]]);
+    expect(screen.queryAllByRole("heading", { level: 2, name: "What the site saved" })).toEqual([]);
+    expect(bar.textContent).toContain("What the site saved");
   });
 
   it("offers the setup link once, from the window bar", async () => {

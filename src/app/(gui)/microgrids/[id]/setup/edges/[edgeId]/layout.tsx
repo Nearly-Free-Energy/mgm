@@ -1,5 +1,5 @@
 import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages";
-// Passthrough layout — HierarchyNav is owned by the leaf page (edge detail page).
+// Passthrough layout. The edge detail page draws no in-page path; its heading names the edge (#238).
 // This file must exist to satisfy Next.js layout conventions but renders children directly.
 export default async function EdgeDetailLayout({
   children,

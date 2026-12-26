@@ -67,7 +67,7 @@ type PeriodRow = {
   rate_schedule_id: string | null;
 };
 type MicrogridRow = { id: string; name: string; currency: string | null; community_id: string };
-type TenantRow = { id: string; display_name: string; primary_email: string | null; primary_phone: string | null };
+type TenantRow = { id: string; display_name: string; unit_label: string | null; primary_email: string | null; primary_phone: string | null };
 type BillRow = { id: string; tenant_id: string; total_amount: number | string; payment_status: PaymentStatus; invoice_number: string | null };
 
 /** The readiness states getReadiness answers; anything else reads as not checked. */
@@ -126,7 +126,7 @@ export async function loadSendQueue(req: SurfaceRequest): Promise<Loaded<LoadedM
     readAllPagesInOrder<TenantRow>((from, to) =>
       req.supabase
         .from("tenants")
-        .select("id, display_name, primary_email, primary_phone", { count: "exact" })
+        .select("id, display_name, unit_label, primary_email, primary_phone", { count: "exact" })
         .eq("microgrid_id", microgrid.id)
         .order("display_name")
         .order("id")
@@ -158,6 +158,7 @@ export async function loadSendQueue(req: SurfaceRequest): Promise<Loaded<LoadedM
       tenants: tenants.map((t) => ({
         id: t.id,
         display_name: t.display_name,
+        unit_label: t.unit_label,
         // As ensureCheckout tests the contact: present or not (./send-queue-model.ts, billNote).
         hasContact: Boolean(t.primary_email) || Boolean(t.primary_phone),
       })),

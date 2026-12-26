@@ -28,7 +28,9 @@ type MicrogridRow = {
   name: string;
   address_city: string | null;
   tenants: { count: number }[];
-  devices: { count: number }[];
+  // A device belongs to an edge, not to a microgrid (devices has edge_id
+  // only), so devices are counted per edge and summed.
+  edges: { devices: { count: number }[] }[];
 };
 
 type CommunityWithMicrogrids = Community & {
@@ -55,7 +57,7 @@ export default async function CommunityDetailPage({
     supabase
       .from("communities")
       .select(
-        `*, microgrids(id, name, address_city, tenants(count), devices:edges(devices(count)))`
+        `*, microgrids(id, name, address_city, tenants(count), edges(devices(count)))`
       )
       .eq("id", id)
       .single<CommunityWithMicrogrids>(),
@@ -75,10 +77,15 @@ export default async function CommunityDetailPage({
     return sum + c;
   }, 0);
 
-  const deviceCount = microgrids.reduce((sum, mg) => {
-    const c = mg.devices?.[0]?.count ?? 0;
-    return sum + c;
-  }, 0);
+  const deviceCount = microgrids.reduce(
+    (sum, mg) =>
+      sum +
+      (mg.edges ?? []).reduce(
+        (edgeSum, edge) => edgeSum + (edge.devices?.[0]?.count ?? 0),
+        0
+      ),
+    0
+  );
 
   return (
     <div>

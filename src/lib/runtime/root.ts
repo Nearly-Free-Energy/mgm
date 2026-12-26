@@ -22,6 +22,8 @@ import type { GuiMeta } from "@/lib/gui/contract";
 import { SurfaceRegistry } from "@/lib/gui/host/server/surface-registry";
 import { PesapalProviderPlugin } from "@/lib/payments/providers/pesapal/plugin";
 import { SmtpTransportPlugin } from "@/lib/email/smtp/plugin";
+import { ModelProviderRegistry } from "@/lib/assistant/model/providers";
+import { AnthropicModelPlugin } from "@/lib/assistant-models/anthropic-plugin";
 import { OrganizationDirectorySurfacePlugin } from "@/lib/organization-directory/surface-plugin";
 import { CommunityManagementSurfacePlugin } from "@/lib/community-management/surface-plugin";
 import { MeteringSurfacePlugin } from "@/lib/metering/surface-plugin";
@@ -29,6 +31,15 @@ import { BillingSurfacePlugin } from "@/lib/billing/surface-plugin";
 import { PaymentsSurfacePlugin } from "@/lib/payments/surface-plugin";
 import { TenantAppSurfacePlugin } from "@/lib/tenant-app/surface-plugin";
 import { OperationsSurfacePlugin } from "@/lib/operations/surface-plugin";
+import { NoticeTopicRegistry } from "@/lib/notifying/topics";
+import { NoticeChannelRegistry } from "@/lib/notifying/channels";
+import { NotifyingPlatformPlugin } from "@/lib/notifying/platform-plugin";
+import { NotifyingSurfacePlugin } from "@/lib/notifying/surface-plugin";
+import { DetectorRegistry } from "@/lib/monitoring/registry";
+import { MonitoringPlatformPlugin } from "@/lib/monitoring/platform-plugin";
+import { MonitoringSurfacePlugin } from "@/lib/monitoring/surface-plugin";
+import { ErpnextSurfacePlugin } from "@/lib/erpnext/surface-plugin";
+import { SiteChecksSurfacePlugin } from "@/lib/site-checks/surface-plugin";
 import { MgmGate } from "./gate";
 import {
   MailTransportRegistry,
@@ -106,6 +117,55 @@ export const MailTransportsPlugin = {
   },
 } satisfies Plugin.Object<void>;
 
+/**
+ * The registry of notice topics (RFC #454 § 4.6). A root service, never a
+ * request one: producers' platform plugins register their topics here, and
+ * it exists whatever any organization's switches say. Monitoring's platform
+ * plugin registers monitoring.incident.
+ */
+export const NoticeTopicsPlugin = {
+  name: "notice-topics",
+  apply(ctx: Context) {
+    ctx.provide("noticeTopics", new NoticeTopicRegistry());
+  },
+} satisfies Plugin.Object<void>;
+
+/**
+ * The registry of notice channels (RFC #454 § 4.7). A root service, never a
+ * request one; Notifying's platform plugin registers `email`.
+ */
+export const NoticeChannelsPlugin = {
+  name: "notice-channels",
+  apply(ctx: Context) {
+    ctx.provide("noticeChannels", new NoticeChannelRegistry());
+  },
+} satisfies Plugin.Object<void>;
+
+/**
+ * The registry of Monitoring's detectors (RFC #454 § 4.2). A root service,
+ * never a request one: Monitoring's platform plugin registers the bundled
+ * detectors, and a later detector is a plugin that registers here, so no
+ * route changes for it.
+ */
+export const MonitoringDetectorsPlugin = {
+  name: "monitoring-detectors",
+  apply(ctx: Context) {
+    ctx.provide("monitoringDetectors", new DetectorRegistry());
+  },
+} satisfies Plugin.Object<void>;
+
+/**
+ * The registry of model providers (ADR-007 decision 5). A root service, never
+ * a request one; it starts empty, and a provider is there only because its
+ * plugin registered it.
+ */
+export const ModelProvidersPlugin = {
+  name: "model-providers",
+  apply(ctx: Context) {
+    ctx.provide("modelProviders", new ModelProviderRegistry());
+  },
+} satisfies Plugin.Object<void>;
+
 /** Load order matters only for readability; Cordis resolves `inject`. */
 export const PLATFORM_PLUGINS: readonly Plugin.Object<void>[] = [
   CatalogPlugin,
@@ -119,6 +179,10 @@ export const PLATFORM_PLUGINS: readonly Plugin.Object<void>[] = [
   PaymentsSurfacePlugin,
   TenantAppSurfacePlugin,
   OperationsSurfacePlugin,
+  NotifyingSurfacePlugin,
+  MonitoringSurfacePlugin,
+  ErpnextSurfacePlugin,
+  SiteChecksSurfacePlugin,
   MeteringProvidersPlugin,
   OpenEmsMeteringPlugin,
   FixtureMeteringPlugin,
@@ -126,6 +190,13 @@ export const PLATFORM_PLUGINS: readonly Plugin.Object<void>[] = [
   PesapalProviderPlugin,
   MailTransportsPlugin,
   SmtpTransportPlugin,
+  NoticeTopicsPlugin,
+  NoticeChannelsPlugin,
+  NotifyingPlatformPlugin,
+  MonitoringDetectorsPlugin,
+  MonitoringPlatformPlugin,
+  ModelProvidersPlugin,
+  AnthropicModelPlugin,
 ];
 
 export type MgmRuntime = {
@@ -137,6 +208,10 @@ export type MgmRuntime = {
   meteringProviders: MeteringProviderFactories;
   paymentProviders: PaymentProviderRegistry;
   mailTransports: MailTransportRegistry;
+  noticeTopics: NoticeTopicRegistry;
+  noticeChannels: NoticeChannelRegistry;
+  monitoringDetectors: DetectorRegistry;
+  modelProviders: ModelProviderRegistry;
   /** Platform plugin fibers, for diagnostics and tests. */
   fibers: readonly Fiber[];
 };
@@ -189,6 +264,10 @@ async function createRuntime(): Promise<MgmRuntime> {
     meteringProviders: root.get("meteringProviders") as MeteringProviderFactories,
     paymentProviders: root.get("paymentProviderRegistry") as PaymentProviderRegistry,
     mailTransports: root.get("mailTransports") as MailTransportRegistry,
+    noticeTopics: root.get("noticeTopics") as NoticeTopicRegistry,
+    noticeChannels: root.get("noticeChannels") as NoticeChannelRegistry,
+    monitoringDetectors: root.get("monitoringDetectors") as DetectorRegistry,
+    modelProviders: root.get("modelProviders") as ModelProviderRegistry,
     fibers,
   };
 }

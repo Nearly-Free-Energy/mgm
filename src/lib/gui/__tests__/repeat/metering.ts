@@ -126,6 +126,7 @@ export const METERING_CASES: CaseModule = {
     return {
       orgId: ORG,
       users: { manager: await createTestUser({ email: EMAILS.manager, role: "org_manager", scopeId: ORG }) },
+      people: Object.values(EMAILS),
     };
   },
 };

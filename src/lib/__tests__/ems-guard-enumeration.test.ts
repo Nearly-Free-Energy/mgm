@@ -19,8 +19,8 @@
  * checks them against the columns the schema actually has (via the generated
  * types, which are themselves kept in sync by `npm run db:types:check`).
  *
- * It needs no database, so it runs in every CI job rather than only where a
- * Supabase is up.
+ * It needs no database, so it runs wherever the tests run, with or without a
+ * Supabase.
  *
  * Deliberately NOT parameterised by a hand-written column list: such a list
  * would need the same manual update as the thing it is checking, and would go

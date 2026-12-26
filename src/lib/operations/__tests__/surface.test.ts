@@ -29,6 +29,8 @@ import { OPERATIONS_SURFACE } from "../surface";
 import {
   CANCEL_INVESTIGATION_BODY_VERSION,
   CancelInvestigationBody,
+  ASSIST_INVESTIGATION_BODY_VERSION,
+  AssistInvestigationBody,
   CONTINUE_INVESTIGATION_BODY_VERSION,
   ContinueInvestigationBody,
   START_INVESTIGATION_BODY_VERSION,
@@ -66,27 +68,39 @@ describe("OPERATIONS_SURFACE", () => {
     expect(parseContribution(OPERATIONS_SURFACE, CATALOG)).toMatchObject({ plugin: "operations", alias: "operations" });
   });
 
-  it("contributes the two views, the three actions and the plugin's one entity kind", () => {
+  it("contributes the three views, the four actions and the plugin's one entity kind", () => {
     expect(OPERATIONS_SURFACE.views?.map((v) => [v.id, v.kind, v.path])).toEqual([
       ["operations.investigations", "collection", "/microgrids/[id]/investigations"],
       ["operations.investigation", "record", "/microgrids/[id]/investigations/[operationId]"],
+      ["operations.investigation-run", "record", "/microgrids/[id]/investigations/[operationId]/run"],
     ]);
     expect(OPERATIONS_SURFACE.actions?.map((a) => [a.id, a.method, a.path, a.repeat, a.humanOnly, a.targeted])).toEqual([
       ["operations.start-investigation", "POST", "/api/microgrids/[id]/investigations", "unsafe", true, false],
       ["operations.continue-investigation", "POST", "/api/microgrids/[id]/investigations/[operationId]/continue", "safe", true, false],
+      ["operations.assist-investigation", "POST", "/api/microgrids/[id]/investigations/[operationId]/assist", "safe", true, false],
       ["operations.cancel-investigation", "POST", "/api/microgrids/[id]/investigations/[operationId]/cancel", "safe", true, false],
     ]);
     expect(OPERATIONS_SURFACE.entities?.map((e) => e.kind)).toEqual([OPERATION_ENTITY_KIND]);
-    // No action leaves its default while the plugin is off: all three are disabled then.
+    // Only Ask the assistant is external (it sends data to the model provider once a harness reaches
+    // one) and so only it is prepared; the others write inside MGM and confirm, or not, with no step of their own.
+    expect(OPERATIONS_SURFACE.actions?.map((a) => [a.id, a.risk, a.prepare !== undefined])).toEqual([
+      ["operations.start-investigation", "write", false],
+      ["operations.continue-investigation", "write", false],
+      ["operations.assist-investigation", "external", true],
+      ["operations.cancel-investigation", "write", false],
+    ]);
+    // No action leaves its default while the plugin is off: all four are disabled then.
     expect(OPERATIONS_SURFACE.actions?.every((a) => a.whilePluginOff === undefined)).toBe(true);
     // No navigation entry: the microgrid's tab and the links between the views reach both.
     expect(OPERATIONS_SURFACE.nav).toBeUndefined();
   });
 
   it("marks the investigation view for an assistant and nothing else, and the read list names exactly that view", () => {
-    const [list, one] = OPERATIONS_SURFACE.views!;
+    const [list, one, runView] = OPERATIONS_SURFACE.views!;
     expect(list.agent).toBeUndefined();
     expect(one.agent).toBe("read");
+    // The assistant's run is a section the read interface withholds: it is neither marked nor listed.
+    expect(runView.agent).toBeUndefined();
     expect(ASSISTANT_READS.filter((r) => r.id.startsWith("operations.")).map((r) => [r.kind, r.id])).toEqual([
       ["view", "operations.investigation"],
     ]);
@@ -157,11 +171,25 @@ describe("OPERATIONS_SURFACE", () => {
     }
   });
 
-  it("attaches the list to a microgrid as a tab, and the investigation to nothing", () => {
-    const [list, one] = OPERATIONS_SURFACE.views!;
+  it("attaches the list to a microgrid as a tab, the investigation to nothing, and the run to the investigation as a section", () => {
+    const [list, one, runView] = OPERATIONS_SURFACE.views!;
     expect(list.attach).toMatchObject({ to: "microgrid", hint: "tab" });
     expect(list.attach?.whilePluginOff).toBeUndefined();
     expect(one.attach).toBeUndefined();
+    // A section, so it is listed while the plugin is off and loads with the gate's notice.
+    expect(runView.attach).toMatchObject({ to: { view: "operations.investigation" }, hint: "section" });
+  });
+
+  it("refuses the assistant mark on the run view, which is not on the read list", () => {
+    const marked = refused(OPERATIONS_SURFACE, (c) => (c.views[2].agent = "read"));
+    expect(marked).toEqual(['"operations.investigation-run" is not on the list of views an assistant may read (src/lib/gui/assistant-reads.ts)']);
+  });
+
+  it("leaves the investigation view's declared keys as the read list pins them: the run's keys are another view's", () => {
+    const [, one, runView] = OPERATIONS_SURFACE.views!;
+    const pinned = ASSISTANT_READS.find((r) => r.id === "operations.investigation");
+    expect(pinned && "declares" in pinned ? [...pinned.declares.keys].sort() : null).toEqual([...one.declares.keys].sort());
+    for (const key of runView.declares.keys) expect(one.declares.keys, key).not.toContain(key);
   });
 
   it("is on the catalog's pages and routes: each view's path is a page of the plugin, each action's route is its own", () => {
@@ -182,8 +210,8 @@ describe("the operations.operation entity kind is the operations plugin's alone"
   it("is refused to a view or action of the plugin that does not declare it", () => {
     const own = `"${OPERATION_ENTITY_KIND}" is neither a core entity kind nor one operations declares in entities`;
     const without = refused(OPERATIONS_SURFACE, (c) => delete c.entities);
-    // The investigation view's segment, and the target and bound segment of the continue and cancel actions.
-    expect(without.filter((m) => m === own)).toHaveLength(5);
+    // The investigation view's segment, the run view's, and the target and bound segment of the continue, assist and cancel actions.
+    expect(without.filter((m) => m === own)).toHaveLength(8);
   });
 
   it("is refused to another plugin's view, target and binding", () => {
@@ -212,16 +240,47 @@ describe("the operations.operation entity kind is the operations plugin's alone"
 });
 
 describe("the action input schemas", () => {
-  it("pins StartInvestigationBody at version 1: one calendar day, nothing else", () => {
-    expect(START_INVESTIGATION_BODY_VERSION).toBe(1);
+  it("pins StartInvestigationBody at version 2: one calendar day, and the choice to ask the assistant", () => {
+    // Version 2 added `assist` (#133 A3-8); version 1 was the day alone.
+    expect(START_INVESTIGATION_BODY_VERSION).toBe(2);
     const json = z.toJSONSchema(StartInvestigationBody, { io: "input" }) as Draft;
-    expect(Object.keys(json.properties)).toEqual(["date"]);
+    expect(Object.keys(json.properties)).toEqual(["date", "assist"]);
     expect(json).toMatchObject({
       type: "object",
       required: ["date"],
       additionalProperties: false,
-      properties: { date: { type: "string", format: "date", title: "Day" } },
+      properties: { date: { type: "string", format: "date", title: "Day" }, assist: { type: "boolean", title: "Ask the assistant" } },
     });
+  });
+
+  it("takes the choice to ask the assistant as a boolean, and nothing else beside the day", () => {
+    expect(StartInvestigationBody.safeParse({ date: "2026-09-04", assist: true }).success).toBe(true);
+    expect(StartInvestigationBody.safeParse({ date: "2026-09-04", assist: false }).success).toBe(true);
+    for (const assist of ["true", 1, null, "yes"]) {
+      expect(StartInvestigationBody.safeParse({ date: "2026-09-04", assist }).success, String(assist)).toBe(false);
+    }
+  });
+
+  it("pins AssistInvestigationBody at version 2: an optional confirmation with the step's digest, nothing else", () => {
+    expect(ASSIST_INVESTIGATION_BODY_VERSION).toBe(2);
+    // The route refuses a request with no confirmation itself (428), so the schema takes one without.
+    expect(AssistInvestigationBody.safeParse({}).success).toBe(true);
+    expect(AssistInvestigationBody.safeParse({ confirmation: { digest: "abc", acknowledged: [] } }).success).toBe(true);
+    expect(AssistInvestigationBody.safeParse({ confirmation: { digest: "abc", acknowledged: [], typed: "x" } }).success).toBe(true);
+    for (const body of [
+      { assist: true },
+      { confirmation: { acknowledged: [] } },
+      { confirmation: { digest: "", acknowledged: [] } },
+      { confirmation: { digest: "d".repeat(201), acknowledged: [] } },
+      { confirmation: { digest: "abc" } },
+      { confirmation: { digest: "abc", acknowledged: [], extra: 1 } },
+      { confirmation: "abc" },
+      null,
+      [],
+      "x",
+    ]) {
+      expect(AssistInvestigationBody.safeParse(body).success, JSON.stringify(body)).toBe(false);
+    }
   });
 
   it("accepts a real calendar day and refuses anything else", () => {

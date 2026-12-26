@@ -15,6 +15,8 @@ const EXPECTED: Record<StatusKind, string> = {
   paymentAttempt:
     "pending=neutral confirmation_pending=warn verified=success failed=alert* reversed=warn needs_reconciliation=warn* resolved=success",
   paymentReadiness: "ready=success sandbox=warn disabled=neutral unconfigured=warn* connection_error=alert* unchecked=neutral",
+  merchantAccountTest:
+    "success=success auth_failed=alert* unreachable=alert* register_ipn_failed=warn* error=alert* not_tested=neutral disabled=neutral",
   edge: "online=success* degraded=warn* offline=alert* stale=success* unknown=neutral*",
   edgeSource: "openems=brand modbus_direct=neutral mqtt=neutral rest_api=neutral",
   tenant: "active=success* inactive=neutral* disputed=alert*",
@@ -29,11 +31,25 @@ const EXPECTED: Record<StatusKind, string> = {
   openemsBackendHealth: "healthy=success* failing=alert* not_configured=neutral",
   signalSeverity: "critical=alert* warn=warn* info=neutral",
   siteDay: "cut=warn floor=warn dark=alert",
+  noticeSubscription: "subscribed=success* not_subscribed=neutral paused=warn",
+  noticeSeverity: "info=neutral warn=warn critical=alert",
+  monitoringIncident: "open=alert* recovered=success unchecked=neutral",
+  monitoringRule: "on=success* off=neutral default=success unset=neutral",
   investigationStatus: "running=warn* completed=success* failed=alert* cancelled=neutral",
   investigationFailure:
     "access_refused=alert evidence_too_large=warn evidence_budget_full=warn no_successful_read=warn window_changed=warn expired=neutral",
   investigationOutcome: "answered=success evidence_limited=warn escalation=alert*",
   evidenceOutcome: "read=success refused=warn",
+  assistantRun: "running=warn* completed=success* stopped_budget=warn stopped_cancel=neutral error=alert* expired=neutral",
+  workerState: "active=success paused=warn* pause_lapsed=neutral ended=neutral",
+  workerRun: "succeeded=success failed=alert* skipped=neutral",
+  workerCheck: "ok=success failing=alert* stopped=alert* behind=warn*",
+  erpnextPosting: "pending=neutral held=warn drafted=success posted=success* blocked=alert* failed=alert* skipped=neutral",
+  erpnextConnection: "verified=success* unverified=warn not_saved=neutral",
+  erpnextMode: "off=neutral on=success* draft=success*",
+  erpnextMapping: "saved=success not_saved=warn",
+  siteCheckResult: "open=neutral meets=success fails=alert* clarify=warn* not_applicable=neutral monitoring=warn",
+  siteCheckRun: "in_progress=warn submitted=success",
 };
 
 const CHIP_BG: Record<string, string> = {

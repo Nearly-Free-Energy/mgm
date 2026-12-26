@@ -39,7 +39,97 @@ export interface MeteringProvider {
    * (src/lib/tenant-app/surface/usage-model.ts).
    */
   getDeviceEnergySeries?(request: DeviceEnergySeriesRequest): Promise<DeviceEnergySeries>;
+  /**
+   * A site's present values and each gateway's connection state, read fresh
+   * from the source, never from a cache (RFC #454 § 4.1). Optional: a source
+   * that cannot provide them leaves it out, and a caller counts the site as
+   * not checked, never as healthy. It throws a MeteringError when the source
+   * cannot be read at all (not configured, refused, unreachable).
+   */
+  readSiteNow?(request: SiteNowRequest): Promise<SiteNow>;
 }
+
+/**
+ * The gateways and devices a present read covers, by what they are rather
+ * than by vendor channel (`pickSiteNowSources` in capability.ts chooses
+ * them). A provider maps each one to its own channels.
+ */
+export type SiteNowSources = {
+  /** Every gateway of the microgrid: MGM's edge id and the source's id for it. */
+  gateways: { edgeId: string; edgeOpenemsId: string }[];
+  /** The battery read for charge, pack voltage and power. */
+  battery: DeviceConfig | null;
+  /** The meter read for the grid's voltage per phase. */
+  gridMeter: DeviceConfig | null;
+  /**
+   * The tenants' meters read for their supply voltage: the house meters
+   * pickSiteSources chooses for the daily operations view on the
+   * microgrid's day of the read (the readable consumption meters linked to
+   * a tenant that day), by device id, at most SITE_NOW_METERS_MAX
+   * (pickSiteNowSources in capability.ts). Device ids and the source's ids
+   * only: nothing of the tenant.
+   */
+  meters: DeviceConfig[];
+};
+
+/**
+ * The most meters one present read covers on a microgrid. Each one adds
+ * three channels to its gateway's one request, and Monitoring's evaluation
+ * of a microgrid judges each as its own subject within fn_monitoring_apply's
+ * cap (APPLY_EVALUATIONS_MAX in src/lib/monitoring/evaluate.ts, 256 since
+ * 20261213110000). Monitoring's METER_SUBJECTS_MAX and its incidents'
+ * `meters` fact (1 to 200) mirror it; a test ties them. If it changes,
+ * change them and the cap together.
+ */
+export const SITE_NOW_METERS_MAX = 200;
+
+export type SiteNowRequest = {
+  microgridId: string;
+  sources: SiteNowSources;
+  /** Gives up the read when it aborts; the provider also has its own deadline. */
+  signal?: AbortSignal;
+};
+
+/** One value as the source gave it, and when (epoch ms). */
+export type SiteValue = { value: number; at: number };
+
+/**
+ * A site's present values, provider-neutral and closed. A value the source
+ * did not give, or gave as something other than a finite number, is absent,
+ * never zero: a battery the source reports nothing for has no `socPct`, not
+ * a `socPct` of 0.
+ */
+export type SiteNow = {
+  /** When the read finished (epoch ms); every `at` below is at or before it. */
+  readAt: number;
+  /**
+   * One entry per requested gateway, in the order requested. `offline` also
+   * covers a gateway the source does not know.
+   */
+  gateways: { edgeId: string; state: "online" | "offline"; at: number }[];
+  /** The grid meter's voltage per phase, in V. A phase it does not report is absent. */
+  grid: { l1?: SiteValue; l2?: SiteValue; l3?: SiteValue };
+  battery: {
+    /** State of charge, %. */
+    socPct?: SiteValue;
+    /** Pack voltage, V. */
+    voltageV?: SiteValue;
+    /**
+     * Power in W, + discharge and − charge as in SiteSamples, with its
+     * direction: idle within the provider's band around 0 W
+     * (`BATTERY_IDLE_W` for OpenEMS), else by sign.
+     */
+    powerW?: SiteValue & { direction: "charging" | "discharging" | "idle" };
+  };
+  /**
+   * One entry per requested meter (`SiteNowSources.meters`), in the order
+   * requested: the voltage of the supply it measures, in V, where the
+   * source gave one. For OpenEMS that is the highest of its phase voltages
+   * (`VoltageL1`..`L3`), so a single-phase meter's unused phases, absent or
+   * 0 V, never lower it (getOpenEmsSiteNow in openems-provider.ts).
+   */
+  meters: { deviceId: string; voltageV?: SiteValue }[];
+};
 
 /** The width of one bucket of an energy series. */
 export type EnergySeriesResolution = "day" | "hour";

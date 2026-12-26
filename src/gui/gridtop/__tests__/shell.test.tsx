@@ -22,9 +22,9 @@ const NAV: NavEntry[] = [
   nav("community.microgrids", "Microgrids", "operate", 20, "/microgrids"),
   nav("community.communities", "Communities", "operate", 30, "/communities", "communities"),
   nav("metering.operations", "Operations", "operate", 40, "/microgrids/[microgrid]/operations", "live"),
-  nav("metering.devices", "Edges & Devices", "operate", 60, "/microgrids/[microgrid]/setup/edges", "devices"),
+  nav("metering.devices", "Edges & devices", "operate", 60, "/microgrids/[microgrid]/setup/edges", "devices"),
   nav("billing.periods", "Billing", "money", 10, "/microgrids/[microgrid]/billing", "billing"),
-  nav("billing.tariff", "Rate Schedule", "configure", 10, "/microgrids/[microgrid]/setup/rates", "tariff"),
+  nav("billing.tariff", "Rate schedule", "configure", 10, "/microgrids/[microgrid]/setup/rates", "tariff"),
   nav("billing.invoice-branding", "Invoice branding", "configure", 30, "/communities/[community]/invoice", "branding"),
   nav("org.users", "Users", "system", 20, "/settings/users", "users"),
   nav("org.profile", "Profile", "system", 30, "/settings/profile", "profile"),
@@ -113,12 +113,12 @@ describe("Gridtop's shell", () => {
     const groups = within(dock).getAllByRole("list").filter((list) => list.hasAttribute("aria-labelledby"));
     expect(groups.map((g) => g.getAttribute("aria-labelledby") && document.getElementById(g.getAttribute("aria-labelledby")!)?.textContent))
       .toEqual(["Operate", "Money", "Configure", "System"]);
-    expect(titles(within(groups[0]).getAllByRole("link"))).toEqual(["Dashboard", "Microgrids", "Communities", "Operations", "Edges & Devices"]);
+    expect(titles(within(groups[0]).getAllByRole("link"))).toEqual(["Dashboard", "Microgrids", "Communities", "Operations", "Edges & devices"]);
   });
 
   it.each([
     ["/", {}, "Dashboard", true],
-    ["/microgrids/m1/setup/edges/e9", { microgrid: M1, community: COMMUNITY }, "Edges & Devices", false],
+    ["/microgrids/m1/setup/edges/e9", { microgrid: M1, community: COMMUNITY }, "Edges & devices", false],
     ["/microgrids/m1/billing/p4/history", { microgrid: M1, community: COMMUNITY }, "Billing", true],
     ["/communities/c1/payment", { community: COMMUNITY }, "Communities", false],
     // Two microgrids and none in scope: the apps that need one link here too, but are not this page.
@@ -490,7 +490,7 @@ describe("Gridtop's shell", () => {
   it("opens the place picker from inside More", async () => {
     const { bottom } = await shell(fixture());
     const more = await openSheet(within(bottom).getByRole("button", { name: "More" }), "All apps");
-    const picker = await openSheet(within(more).getByRole("button", { name: "Rate Schedule, choose a microgrid" }), "Rate Schedule: choose a microgrid");
+    const picker = await openSheet(within(more).getByRole("button", { name: "Rate schedule, choose a microgrid" }), "Rate schedule: choose a microgrid");
     expect(hrefs(picker)).toEqual([
       ["East", "/microgrids/m1/setup/rates"],
       ["West", "/microgrids/m2/setup/rates"],
@@ -541,7 +541,7 @@ describe("Gridtop's shell", () => {
     ];
     const { bottom } = await shell(fixture({ initial: { trail }, status, orgs }));
     const more = await openSheet(within(bottom).getByRole("button", { name: "More" }), "All apps");
-    await openSheet(within(more).getByRole("button", { name: "Rate Schedule, choose a microgrid" }), /Rate Schedule/);
+    await openSheet(within(more).getByRole("button", { name: "Rate schedule, choose a microgrid" }), /Rate schedule/);
     // The skip link shows only on focus, over the page.
     const controls = [...document.querySelectorAll("a, button")].filter((el) => !tokens(el).includes("gt:sr-only"));
     expect(controls.length).toBeGreaterThan(20);

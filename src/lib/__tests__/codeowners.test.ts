@@ -8,12 +8,18 @@ import { describe, expect, it } from "vitest";
 // update .github/CODEOWNERS in the same change as the move.
 const root = path.resolve(__dirname, "../../..");
 
-function patterns(): string[] {
+/** Each line's pattern as it is written, with GitHub's escapes (`\[`). */
+function written(): string[] {
   return readFileSync(path.join(root, ".github/CODEOWNERS"), "utf8")
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith("#"))
     .map((line) => line.split(/\s+/)[0]);
+}
+
+/** Each pattern as the path it names: a `\` escape stands for the character after it. */
+function patterns(): string[] {
+  return written().map((pattern) => pattern.replace(/\\(.)/g, "$1"));
 }
 
 describe("CODEOWNERS", () => {
@@ -23,6 +29,12 @@ describe("CODEOWNERS", () => {
 
   it("lists at least one pattern", () => {
     expect(patterns().length).toBeGreaterThan(0);
+  });
+
+  // GitHub skips a line whose `[` or `]` is not escaped ("both `[` and `]`
+  // must be escaped"), so a path with a dynamic segment would be owned by nobody.
+  it.each(written())("pattern %s escapes its brackets", (pattern) => {
+    expect(pattern.replace(/\\./g, "")).not.toMatch(/[[\]]/);
   });
 
   it.each(patterns())("pattern %s matches a tracked file", (pattern) => {

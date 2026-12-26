@@ -8,15 +8,18 @@ import { getMicrogridEmsConfig } from "@/lib/openems/config";
 import { OpenEmsError } from "@/lib/openems/errors";
 import { addDaysToDateKey, dayKeyInZone, localHourStarts } from "@/lib/timezone/day-key";
 import { energySeriesAxis } from "./energy-series";
-import { MeteringError } from "./errors";
+import { MeteringError, type MeteringErrorReason } from "./errors";
 import type {
   DeviceEnergySeries,
   DeviceEnergySeriesRequest,
   MeteringProvider,
   MeteringReadRequest,
+  SiteNow,
+  SiteNowRequest,
   SiteSamples,
   SiteSamplesRequest,
   SiteSources,
+  SiteValue,
 } from "./types";
 
 /**
@@ -64,6 +67,25 @@ export class OpenEmsMeteringProvider implements MeteringProvider {
     }
   }
 
+  async readSiteNow(request: SiteNowRequest): Promise<SiteNow> {
+    try {
+      return await getOpenEmsSiteNow(this.supabase, request);
+    } catch (error) {
+      if (error instanceof MeteringError) throw error;
+      if (error instanceof OpenEmsError) throw historyReadError(error, "now");
+      console.error("Unexpected MGM site now failure", {
+        name: error instanceof Error ? error.name : typeof error,
+        message: error instanceof Error ? error.message : "non-Error thrown",
+      });
+      throw new MeteringError(
+        "Metering provider failed unexpectedly",
+        "METERING_UNAVAILABLE",
+        503,
+        error
+      );
+    }
+  }
+
   async getReadings(request: MeteringReadRequest) {
     try {
       const config = await resolveOpenEmsConfig(
@@ -71,12 +93,7 @@ export class OpenEmsMeteringProvider implements MeteringProvider {
         request.microgridId
       );
       if (!config) {
-        throw new MeteringError(
-          "Metering provider is not configured for this microgrid",
-          "METERING_CONFIGURATION",
-          503,
-          { microgridId: request.microgridId }
-        );
+        throw notConfigured(request.microgridId);
       }
 
       // OpenEmsClient itself only ever asks for
@@ -397,12 +414,7 @@ async function getOpenEmsEnergySeries(
 
   const config = await resolveOpenEmsConfig(supabase, request.microgridId);
   if (!config) {
-    throw new MeteringError(
-      "Metering provider is not configured for this microgrid",
-      "METERING_CONFIGURATION",
-      503,
-      { microgridId: request.microgridId }
-    );
+    throw notConfigured(request.microgridId);
   }
   const client = createOpenEmsClient(config);
   // One deadline for the whole read, however many requests and retries it
@@ -557,12 +569,7 @@ async function getOpenEmsSiteSamples(
 ): Promise<SiteSamples> {
   const config = await resolveOpenEmsConfig(supabase, request.microgridId);
   if (!config) {
-    throw new MeteringError(
-      "Metering provider is not configured for this microgrid",
-      "METERING_CONFIGURATION",
-      503,
-      { microgridId: request.microgridId }
-    );
+    throw notConfigured(request.microgridId);
   }
   const client = createOpenEmsClient(config);
   // One deadline for the whole read, however many requests and retries it
@@ -669,6 +676,245 @@ async function getOpenEmsSiteSamples(
   };
 }
 
+/** A meter's phase voltage channels, in mV. */
+const PHASES = ["VoltageL1", "VoltageL2", "VoltageL3"] as const;
+
+/** The deadline of one present read: its configuration read, the status request and every gateway's values. */
+export const SITE_NOW_TIMEOUT_MS = 10_000;
+
+/**
+ * A battery power under this, either way, is idle: a resting pack's power
+ * reading wanders a few watts either side of zero, and a direction taken
+ * from its sign alone would call that charging (and resolve a low-voltage
+ * incident with nothing charging the pack). 50 W is well under any real
+ * charge or load on the sites MGM runs.
+ *
+ * Left at 50 W without the pilot's night readings (#456 review note 3,
+ * MON 7 #474): battery-voltage counts every reading that is not charging
+ * toward opening, idle ones included (decided on #454, 12 December 2026),
+ * so a slow drain under this band is still counted, and the band matters
+ * only for resolving, where a slow charge read as idle only delays the end.
+ * If a detector comes to treat idle and discharging differently again,
+ * measure a night drain first.
+ */
+export const BATTERY_IDLE_W = 50;
+
+/**
+ * Implements `MeteringProvider.readSiteNow` for OpenEMS: one getEdgesStatus
+ * for every gateway, then one getEdgesChannelsValues per online gateway that
+ * holds a device read, uncached. The edge-status watcher's cached reader
+ * (./infrastructure/openems-edge-status.ts) is a separate path and stays so:
+ * an alert must not rest on an answer another request cached.
+ *
+ * Which channels (RFC #454 phase 0 found these on the pilot):
+ * - Grid voltage: `VoltageL1`..`L3` of the grid meter, in mV, as
+ *   getSiteSamples reads them. On the pilot that is the inverter's grid
+ *   meter (meter0).
+ * - Charge and power: `Soc` (%) and `ActivePower` (W, + discharge) of the
+ *   battery device, as getSiteSamples reads them, so an alert and the day's
+ *   chart agree. If getSiteSamples moves to other channels (the edge's
+ *   `_sum/EssSoc` and `_sum/EssDischargePower`, say), move these with it.
+ *   On the pilot's SRNE driver `ActivePower` is the battery's DC power
+ *   (#456 review note 1), read from NFE's OpenEMS source, not from the
+ *   pilot (Nearly-Free-Energy/openems, main at ceac23d3, 27 July 2026):
+ *   io.openems.edge.ess.srne/src/io/openems/edge/ess/srne/ess/SrneEssImpl.java
+ *   sets `ActivePower` and `DcDischargePower` alike to BatteryVoltage (mV)
+ *   times BatteryCurrent (mA) / 10^6, in W, positive while discharging
+ *   (its comment: validated on the ASP48120SH3). So the direction comes
+ *   from the pack's own current, and PV charging the pack reads as
+ *   charging. A hybrid ESS whose `ActivePower` is its AC output (PV
+ *   included) would not: if such a site is registered, read
+ *   `DcDischargePower` here and in getSiteSamples together.
+ *   The battery current channel's own text in SrneEss.java says the
+ *   opposite sign ("positive for charge and negative for discharge"); the
+ *   Impl's validated comment is followed here, and a live reading at the
+ *   pilot bore it out (#510, 14 December 2026: `ActivePower` and
+ *   `BatteryCurrent` both negative while Soc rose, from the grid and from
+ *   PV, and both positive while it fell). If the pilot's SRNE driver or
+ *   firmware changes, check the sign again.
+ *   battery-voltage takes its direction from this sign alone: a charging
+ *   reading resolves its incident and breaks an opening run, so a sign the
+ *   wrong way round would keep a draining pack from ever opening one.
+ * - Pack voltage: `BatteryVoltage` of the same battery device, in mV, read
+ *   as V (/1000) (#456 review note 2). On the SRNE driver the channel is
+ *   declared in mV (`Unit.MILLIVOLT`, SrneEss.java in the same package) and
+ *   filled from Modbus register 0x0101, in 0.1 V, scaled by SCALE_FACTOR_2
+ *   (SrneEssImpl.java), so a 51.2 V pack reads 51200; the battery
+ *   inverter's `BatteryVoltage`
+ *   (batteryinverter/SrneBatteryInverter.java) is mV too. Read as V, as
+ *   before this, it was 51 200 V, out of every plausible range, so a
+ *   battery-voltage rule could never have fired. MGM's device model cannot
+ *   say which component holds a pack voltage or in what unit: OpenEMS
+ *   defines no ESS channel for it. This holds only while the registered
+ *   battery device is a component with that channel in mV; if a site
+ *   registers one whose voltage is named otherwise (OpenEMS's Battery
+ *   nature calls it `Voltage`) or given in another unit, this must change.
+ *   Until then its pack voltage is absent or outside the rule's band
+ *   (battery-voltage.ts), which the detector counts as no reading and the
+ *   rules page warns about, never as a low battery. Checked live at the
+ *   pilot (#510, 14 December 2026): `ess0/BatteryVoltage` read 51171 to
+ *   54464 over a day.
+ * - Meter voltage (MON 7, #474): `VoltageL1`..`L3` of each house meter, in
+ *   mV, read as V, and the highest phase that reported is the meter's
+ *   voltage, as grid-outage reads the grid meter's phases. Not the meter's
+ *   `Voltage`: OpenEMS's ElectricityMeter declares `Voltage` in mV, and
+ *   a single-phase driver (SinglePhaseMeter, the Eastron SDM120's
+ *   MeterEastronSdm120Impl, say) reads it from the meter and copies it to
+ *   its configured phase, leaving the other two phases null, so its highest
+ *   phase is its `Voltage`; but a three-phase driver that fills `Voltage`
+ *   through ElectricityMeter.calculateAverageVoltageFromPhases averages the
+ *   phases, and a single-phase house on such a meter, with its unused
+ *   phases at 0 V, would read a third of its supply and look low on every
+ *   check. The highest phase is right for both (read from NFE's OpenEMS
+ *   source, Nearly-Free-Energy/openems at 57a7c6da, io.openems.edge.meter.api
+ *   ElectricityMeter.java and SinglePhaseMeter.java). MGM's device rows
+ *   keep no factory id, so which driver a site's tenant meters run is not
+ *   known here. At the pilot they are CHINT DDSU666 (single-phase): read
+ *   live on 14 December 2026 (#476), each meter's `VoltageL1` equalled its
+ *   `Voltage`, in mV, and `VoltageL2`/`L3` had no value. A value
+ *   in another unit (V, read as mV, is under 1 V) falls outside
+ *   METER_PLAUSIBLE_V (src/lib/monitoring/detectors/meter-voltage.ts) and is
+ *   no reading, which the rules page warns about.
+ *   Each meter adds three channels to its gateway's one values request, so
+ *   SITE_NOW_METERS_MAX meters cost channels, not requests; how long a read
+ *   of a full site takes against SITE_NOW_TIMEOUT_MS has not been measured.
+ *
+ * Values are asked only of gateways the status answer calls online: the
+ * backend can keep an offline gateway's last values, which are not present
+ * values. If the source starts to give each value's own time, use it.
+ * Until then `at` is when its gateway's answer arrived, the only time it
+ * gives. A gateway whose values request fails gives no values; only a
+ * failed status request fails the read.
+ */
+async function getOpenEmsSiteNow(
+  supabase: SupabaseClient,
+  request: SiteNowRequest
+): Promise<SiteNow> {
+  const { gateways, battery, gridMeter } = request.sources;
+  const meters = request.sources.meters ?? [];
+  const readable = (device: DeviceConfig | null) =>
+    device?.edgeOpenemsId && device.componentId ? device : null;
+  const grid = readable(gridMeter);
+  const ess = readable(battery);
+
+  // Channels per edge; component ids such as `meter0` repeat on every edge,
+  // so a channel is always looked up with its edge.
+  const channelsByEdge = new Map<string, string[]>();
+  const want = (device: DeviceConfig | null, suffixes: string[]) => {
+    if (!device) return;
+    const channels = channelsByEdge.get(device.edgeOpenemsId) ?? [];
+    for (const suffix of suffixes) {
+      const channel = `${device.componentId}/${suffix}`;
+      if (!channels.includes(channel)) channels.push(channel);
+    }
+    channelsByEdge.set(device.edgeOpenemsId, channels);
+  };
+  want(grid, ["VoltageL1", "VoltageL2", "VoltageL3"]);
+  want(ess, ["Soc", "BatteryVoltage", "ActivePower"]);
+  for (const meter of meters) want(readable(meter), [...PHASES]);
+
+  const edgeIds = [...new Set([
+    ...gateways.map((gateway) => gateway.edgeOpenemsId),
+    ...channelsByEdge.keys(),
+  ])];
+  if (edgeIds.length === 0) {
+    // Nothing to read: no configuration is resolved, no credential decrypted.
+    return { readAt: Date.now(), gateways: [], grid: {}, battery: {}, meters: meters.map((meter) => ({ deviceId: meter.id })) };
+  }
+
+  // One deadline for the whole read (#456 review note 4): the configuration
+  // read, with its decrypts and any Keycloak token request, as well as the
+  // backend's requests, so neither SITE_NOW_TIMEOUT_MS nor the caller's
+  // signal (the monitoring job's time bound) can be outrun by a step before
+  // the first backend request.
+  const deadline = AbortSignal.timeout(SITE_NOW_TIMEOUT_MS);
+  const signal = request.signal ? AbortSignal.any([request.signal, deadline]) : deadline;
+  const config = await resolveOpenEmsConfig(supabase, request.microgridId, { signal });
+  if (!config) {
+    throw notConfigured(request.microgridId);
+  }
+  const client = createOpenEmsClient(config);
+
+  const statuses = await client.getEdgesStatus(edgeIds, { signal });
+  const statusAt = Date.now();
+  // An edge the answer leaves out counts as offline, as Discover and the
+  // edge-status watcher (infrastructure/openems-edge-status.ts) count it; if
+  // either starts counting a missing edge as unknown rather than offline,
+  // revisit this.
+  const online = new Set(
+    statuses.filter((status) => status.online === true).map((status) => status.edgeId)
+  );
+
+  const values = new Map<string, SiteValue>();
+  await Promise.all([...channelsByEdge]
+    .filter(([edgeId]) => online.has(edgeId))
+    .map(async ([edgeId, channels]) => {
+      let answer;
+      try {
+        answer = await client.getEdgesChannelsValues([edgeId], channels, { signal });
+      } catch (error) {
+        // The backend's text names its URL; only the code is logged.
+        console.warn("MGM site now: OpenEMS values failed", {
+          code: error instanceof OpenEmsError ? error.code : "other",
+        });
+        return;
+      }
+      const at = Date.now();
+      for (const { edgeId: answered, channelAddress, value } of answer) {
+        if (answered !== edgeId || !channels.includes(channelAddress)) continue;
+        if (typeof value === "number" && Number.isFinite(value)) {
+          values.set(`${edgeId}|${channelAddress}`, { value, at });
+        }
+      }
+    }));
+
+  const read = (device: DeviceConfig | null, suffix: string, divisor = 1) => {
+    const found = device && values.get(`${device.edgeOpenemsId}|${device.componentId}/${suffix}`);
+    return found ? { value: found.value / divisor, at: found.at } : undefined;
+  };
+  const power = read(ess, "ActivePower");
+  /** The highest phase a meter reported, with its time; absent when none did. */
+  const highestPhase = (meter: DeviceConfig) => {
+    const device = readable(meter);
+    return PHASES.map((phase) => read(device, phase, 1000))
+      .filter((value): value is SiteValue => value !== undefined)
+      .reduce<SiteValue | undefined>((high, value) => (high === undefined || value.value > high.value ? value : high), undefined);
+  };
+  return {
+    readAt: Date.now(),
+    gateways: gateways.map((gateway) => ({
+      edgeId: gateway.edgeId,
+      state: online.has(gateway.edgeOpenemsId) ? "online" : "offline",
+      at: statusAt,
+    })),
+    grid: present({
+      l1: read(grid, "VoltageL1", 1000),
+      l2: read(grid, "VoltageL2", 1000),
+      l3: read(grid, "VoltageL3", 1000),
+    }),
+    battery: present({
+      socPct: read(ess, "Soc"),
+      voltageV: read(ess, "BatteryVoltage", 1000),
+      powerW: power && {
+        ...power,
+        direction:
+          power.value >= BATTERY_IDLE_W ? "discharging" : power.value <= -BATTERY_IDLE_W ? "charging" : "idle",
+      },
+    }),
+    meters: meters.map((meter) => {
+      const voltageV = highestPhase(meter);
+      return voltageV ? { deviceId: meter.id, voltageV } : { deviceId: meter.id };
+    }),
+  };
+}
+
+/** `object` without its undefined entries, so an absent value has no key. */
+function present<T extends Record<string, unknown>>(object: T): { [K in keyof T]?: Exclude<T[K], undefined> } {
+  return Object.fromEntries(
+    Object.entries(object).filter(([, value]) => value !== undefined)
+  ) as { [K in keyof T]?: Exclude<T[K], undefined> };
+}
+
 export function isNoEnergyData(error: unknown): error is OpenEmsError {
   return error instanceof OpenEmsError &&
     error.code === "OPENEMS_HTTP_ERROR" &&
@@ -738,6 +984,23 @@ function hasPeriodBoundaries(
 }
 
 /**
+ * A microgrid with no OpenEMS connection stored (resolveOpenEmsConfig found
+ * no row, or one with no `ems_type`): the one configuration refusal of this
+ * provider that says `no_connection` (MeteringErrorReason). A connection
+ * that is stored and cannot be used (a URL or token endpoint MGM refuses, a
+ * failed read or decryption) is translated by translateOpenEmsError with no
+ * reason.
+ */
+function notConfigured(microgridId: string): MeteringError {
+  return new MeteringError(
+    "Metering provider is not configured for this microgrid",
+    "METERING_CONFIGURATION",
+    503,
+    { microgridId, reason: "no_connection" satisfies MeteringErrorReason }
+  );
+}
+
+/**
  * MGM's pilot database deliberately does not contain the legacy
  * `microgrids.ems_*` credential columns or their decrypt RPCs. When an MGM
  * OpenEMS environment is configured, its exact microgrid binding is checked
@@ -750,7 +1013,8 @@ function hasPeriodBoundaries(
  */
 async function resolveOpenEmsConfig(
   supabase: SupabaseClient,
-  requestedMicrogridId: string
+  requestedMicrogridId: string,
+  options: { signal?: AbortSignal } = {}
 ): Promise<OpenEmsClientConfig | null> {
   const microgridId = process.env.MGM_OPENEMS_MICROGRID_ID;
   const url = process.env.MGM_OPENEMS_URL;
@@ -760,7 +1024,9 @@ async function resolveOpenEmsConfig(
 
   if (!anyPilotConfig) {
     // Compatibility for the inherited legacy schema and its existing tests.
-    return getMicrogridEmsConfig(supabase, requestedMicrogridId);
+    return options.signal
+      ? getMicrogridEmsConfig(supabase, requestedMicrogridId, options)
+      : getMicrogridEmsConfig(supabase, requestedMicrogridId);
   }
 
   if (!microgridId || !url) {
@@ -774,7 +1040,10 @@ async function resolveOpenEmsConfig(
     throw new MeteringError(
       "Pilot OpenEMS is not configured for this microgrid",
       "METERING_CONFIGURATION",
-      403
+      403,
+      // The environment's connection is another microgrid's, and this one
+      // has none: the database path is never read while it is set.
+      { microgridId: requestedMicrogridId, reason: "no_connection" satisfies MeteringErrorReason }
     );
   }
   if (Boolean(username) !== Boolean(password)) {
@@ -799,8 +1068,8 @@ export function createOpenEmsMeteringProvider(
 }
 
 /**
- * The history reads whose failures get fixed copy: the operations page's
- * site read, and a meter energy series (a tenant's usage). `log` heads the
+ * The reads whose failures get fixed copy: the operations page's site read,
+ * a meter energy series (a tenant's usage), and a site's present values. `log` heads the
  * server log line; `fallback` is the sentence for a failure with no more
  * specific one.
  */
@@ -812,6 +1081,10 @@ const HISTORY_READS = {
   usage: {
     log: "MGM energy series: OpenEMS failed",
     fallback: "OpenEMS could not provide this usage. Try again shortly.",
+  },
+  now: {
+    log: "MGM site now: OpenEMS failed",
+    fallback: "OpenEMS could not provide the site's present values. Try again shortly.",
   },
 } as const;
 
@@ -844,11 +1117,17 @@ function historyReadError(error: OpenEmsError, subject: keyof typeof HISTORY_REA
     message: error.message,
   });
   const translated = translateOpenEmsError(error);
+  // OPENEMS_NOT_CONFIGURED is the client's own word for a microgrid with no
+  // connection stored (src/lib/openems/errors.ts), so it says so as
+  // notConfigured does; every other configuration code is a stored
+  // connection MGM cannot use, and carries no reason.
+  const reason: MeteringErrorReason | undefined =
+    error.code === "OPENEMS_NOT_CONFIGURED" ? "no_connection" : undefined;
   return new MeteringError(
     historyReadMessage(error.code, subject),
     translated.code,
     translated.statusCode,
-    { openemsCode: error.code }
+    { openemsCode: error.code, ...(reason ? { reason } : {}) }
   );
 }
 

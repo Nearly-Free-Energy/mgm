@@ -17,10 +17,12 @@ import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import type { Json } from "@/lib/types/database.gen";
 import type {
   Operation,
+  OperationAgentRun,
   OperationCaptureResult,
   OperationEvidence,
 } from "@/lib/types/domain";
 import type {
+  AgentRunRow,
   EvidenceSummary,
   OperationsRepository,
   RepositoryError,
@@ -49,6 +51,10 @@ function outcome<T>(answer: {
   }
   return { data: answer.data, error: null };
 }
+
+/** The run record's columns the page reads: all but `started_by` and the ids of the operation's own place. */
+const AGENT_RUN_COLUMNS =
+  "id, status, harness_id, harness_version, model_config_id, steps, tool_calls, input_tokens, output_tokens, cost_micro, latency_ms, started_at, ended_at, trace";
 
 export function createSupabaseOperationsRepository(supabase: SupabaseClient): OperationsRepository {
   return {
@@ -125,6 +131,28 @@ export function createSupabaseOperationsRepository(supabase: SupabaseClient): Op
       return data ?? [];
     },
 
+    async getAgentRun(operationId: string) {
+      // Column by column, so `started_by` (the row's one personal datum) is never selected.
+      const { data, error } = await supabase
+        .from("operation_agent_runs")
+        .select(AGENT_RUN_COLUMNS)
+        .eq("operation_id", operationId)
+        .maybeSingle<AgentRunRow>();
+      if (error) throw readFailed("the investigation's assistant run", error);
+      return data ?? null;
+    },
+
+    async countAgentRunsSince(organizationId: string, since: string) {
+      const { count, error } = await supabase
+        .from("operation_agent_runs")
+        .select("id", { count: "exact", head: true })
+        .eq("org_id", organizationId)
+        .gt("started_at", since);
+      if (error) throw readFailed("the organization's assistant runs", error);
+      if (count === null) throw new Error("Could not read the organization's assistant runs: no count");
+      return count;
+    },
+
     async createOperation(input) {
       return outcome(
         await supabase.rpc("fn_operation_create", {
@@ -151,6 +179,33 @@ export function createSupabaseOperationsRepository(supabase: SupabaseClient): Op
       return outcome(
         await supabase.rpc("fn_operation_result", { _operation_id: operationId, _result: result as Json })
       ) as RepositoryOutcome<Operation>;
+    },
+
+    async reserveAgentRun(input) {
+      return outcome<OperationAgentRun>(
+        await supabase.rpc("fn_operation_agent_run_reserve", {
+          _operation_id: input.operationId,
+          _harness_id: input.harnessId,
+          _harness_version: input.harnessVersion,
+          _model_config_id: input.modelConfigId,
+        })
+      );
+    },
+
+    async finishAgentRun(input) {
+      return outcome<OperationAgentRun>(
+        await supabase.rpc("fn_operation_agent_run_finish", {
+          _run_id: input.runId,
+          _status: input.status,
+          _steps: input.steps,
+          _tool_calls: input.toolCalls,
+          _input_tokens: input.inputTokens,
+          _output_tokens: input.outputTokens,
+          _cost_micro: input.costMicro,
+          _latency_ms: input.latencyMs,
+          _trace: input.trace as Json,
+        })
+      );
     },
 
     async transition(operationId, to, failureCode) {

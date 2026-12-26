@@ -20,6 +20,11 @@
 # production
 /build
 
+# documentation site (docs/package.json)
+/docs/node_modules
+/docs/.vitepress/dist
+/docs/.vitepress/cache
+
 # GUI stylesheets and their manifest (scripts/gui/build-stylesheets.mjs)
 /public/gui-styles/
 /src/gui/.generated/

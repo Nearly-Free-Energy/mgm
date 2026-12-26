@@ -7,6 +7,7 @@ import { requestUserCanAccessMicrogrid } from "@/lib/auth/request-access";
 import type { AvailableMeter } from "@/components/forms/TenantWizard";
 import type { BillingDeviceOption } from "@/components/TenantTable";
 import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages";
+import { buildBillingDevices } from "./tenant-edit-options";
 
 // Setup > Tenants (D2 / #53, upgraded in UX2 / #74).
 // Lists tenants for this microgrid and exposes the 4-step Add-Tenant
@@ -145,35 +146,19 @@ export default async function SetupTenantsPage({
       return e !== 0 ? e : a.name.localeCompare(b.name);
     });
 
-  // Build a map of tenant_id → display_name so we can resolve linked-to
-  // tenant names for the billing-device <select>.
-  const tenantNameById = new Map<string, string>(
-    (tenants ?? []).map((h) => [h.id, h.display_name])
-  );
-  // device_id → tenant display_name for devices already assigned somewhere
-  const deviceLinkedTenantName = new Map<string, string>(
-    (primaryAssignments ?? []).map((r) => [
-      r.device_id,
-      tenantNameById.get(r.tenant_id) ?? r.tenant_id,
-    ])
-  );
-
   // BillingDeviceOptions: ALL consumption meters on this microgrid (not just
   // unassigned), enriched with edge_id + edge_name and (when assigned
   // elsewhere) linkedToTenantName. The Edit dialog's DeviceSelect (#145)
   // greys assigned-elsewhere devices inline; TenantTable additionally
   // suppresses the "linked" label on the device that is the CURRENT row's
-  // own assignment.
-  const billingDevices: BillingDeviceOption[] = (devices ?? [])
-    .filter((d) => d.device_type === "consumption_meter")
-    .map((d) => ({
-      id: d.id,
-      name: d.name,
-      device_type: d.device_type,
-      edge_id: d.edge_id,
-      edge_name: edgeNameById.get(d.edge_id) ?? "",
-      linkedToTenantName: deviceLinkedTenantName.get(d.id) ?? null,
-    }));
+  // own assignment. A tenant's own page builds its Edit dialog's list the
+  // same way (./tenant-edit-options.ts).
+  const billingDevices: BillingDeviceOption[] = buildBillingDevices({
+    devices: devices ?? [],
+    edges: edgesForMg ?? [],
+    tenants: tenants ?? [],
+    primaryAssignments: primaryAssignments ?? [],
+  });
 
   return (
     <>

@@ -39,6 +39,12 @@ function toError(error: { code?: string; message?: string }): RepositoryError {
   return { code: error.code, message: error.message ?? "Unknown database error" };
 }
 
+/** A failed read as the error a repository method throws. */
+function readFailed(what: string, error: { code?: string; message?: string }): Error {
+  const { code, message } = toError(error);
+  return new Error(`Could not read ${what}: ${message}${code ? ` (${code})` : ""}`);
+}
+
 export function createSupabaseCommunityRepository(
   supabase: SupabaseClient
 ): CommunityManagementRepository {
@@ -60,21 +66,31 @@ export function createSupabaseCommunityRepository(
       return isPluginEnabledForOrg(supabase, organizationId, "community-management");
     },
 
+    // The two organization lookups below throw when a select fails and
+    // return null only for a row that is not there, so a database that did
+    // not answer is not mistaken for a refusal of the person (the operations
+    // answer 503 for a throw through lookupOrganization, 403 for null), as
+    // the metering repository's do (#365, #366). If a lookup is changed to
+    // return null on an error, every caller that treats null as "not in your
+    // organization" starts refusing people for read failures; revisit them
+    // together.
     async getCommunityOrganizationId(communityId: string) {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("communities")
         .select("org_id")
         .eq("id", communityId)
         .maybeSingle<{ org_id: string }>();
+      if (error) throw readFailed("the community", error);
       return data?.org_id ?? null;
     },
 
     async getMicrogridOrganization(microgridId: string) {
-      const { data: microgrid } = await supabase
+      const { data: microgrid, error } = await supabase
         .from("microgrids")
         .select("id, community_id")
         .eq("id", microgridId)
         .maybeSingle<{ id: string; community_id: string }>();
+      if (error) throw readFailed("the microgrid", error);
       if (!microgrid) return null;
       const orgId = await this.getCommunityOrganizationId(
         microgrid.community_id

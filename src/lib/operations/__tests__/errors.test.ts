@@ -14,6 +14,7 @@ const WRITE_MIGRATIONS = [
   "20261126190000_operation_records.sql",
   "20261126200000_operation_capture.sql",
   "20261126210000_operation_result.sql",
+  "20261130120000_operation_agent_runs.sql",
 ];
 
 /**
@@ -21,7 +22,13 @@ const WRITE_MIGRATIONS = [
  * function that is correct never reaches them, so one that does is a defect,
  * answered as an unknown refusal (the investigation is unchanged).
  */
-const GUARD_ONLY = ["operation_immutable", "operation_transition_refused", "operation_evidence_immutable"];
+const GUARD_ONLY = [
+  "operation_immutable",
+  "operation_transition_refused",
+  "operation_evidence_immutable",
+  "operation_agent_run_immutable",
+  "operation_agent_run_transition_refused",
+];
 
 describe("the codes the write functions raise", () => {
   it("are every one mapped (a migration that adds a code fails here until it is)", () => {
@@ -58,6 +65,9 @@ describe("fromDatabaseRefusal", () => {
     ["result_shape_invalid", "22023", 422],
     ["result_citation_invalid", "22023", 422],
     ["evidence_budget_full", "53400", 409],
+    ["agent_run_exists", "55000", 409],
+    ["agent_run_cap_reached", "54000", 409],
+    ["agent_run_not_running", "55000", 409],
   ])("maps %s (SQLSTATE %s) by its DETAIL to a stable code and status %i", (detail, sqlstate, status) => {
     expect(fromDatabaseRefusal({ code: sqlstate, details: detail, message: `${detail}: text` })).toMatchObject({
       ok: false,

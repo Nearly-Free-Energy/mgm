@@ -191,6 +191,16 @@ export type TenantUsageMonth = {
   days: (TenantUsageBucket & { date: string })[];
   total: TenantUsageTotal;
   read: TenantUsageReadInfo;
+  /**
+   * The unit's billed kWh for this month, present only once the month is
+   * billed and closed (#239): a closed period covering exactly the calendar
+   * month in the unit's zone, with a bill read from the gateway. The bill is
+   * the difference between the meter's register at the start and the end of
+   * the month, so it includes days the calendar shows as missing; the month
+   * view shows it as the total in place of the summed days. Never read for
+   * an agent client (ADR-007 decision 7; the repository's `bills` option).
+   */
+  billed?: { kwh: number };
 };
 
 export type TenantUsageDay = {
@@ -289,6 +299,14 @@ export interface TenantAppRepository {
    * caller's own row-level access. Rejects when the read fails.
    */
   listMeterAssignments(tenantId: string, fromDate: string, toDate: string): Promise<TenantMeter[]>;
+  /**
+   * The tenant's billed kWh for the calendar month starting on `monthStart`
+   * (YYYY-MM-01) and the billing period's zone, through the caller's own
+   * client and fn_tenant_billed_month, or null when the month has no closed,
+   * gateway-read bill, billing is off, or the repository does not read bills
+   * for this caller (an agent client). Rejects when the read fails.
+   */
+  billedMonth(tenantId: string, monthStart: string): Promise<{ kwh: number; timezone: string } | null>;
 }
 
 /** The tenant app capability. Read-only: a tenant writes nothing. */

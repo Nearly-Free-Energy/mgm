@@ -79,10 +79,10 @@ export interface DeleteEntityButtonProps {
 }
 
 const KIND_LABEL: Record<EntityKind, string> = {
-  organization: "Organization",
-  community: "Community",
-  microgrid: "Microgrid",
-  edge: "Edge",
+  organization: "organization",
+  community: "community",
+  microgrid: "microgrid",
+  edge: "edge",
 };
 
 function apiBaseFor(entity: EntityKind): string {
@@ -195,7 +195,7 @@ export function DeleteEntityButton({
       return;
     }
     // Non-204 → throw with the server error so ConfirmDialog renders it.
-    let msg = `Failed to delete ${kindLabel.toLowerCase()}.`;
+    let msg = `Failed to delete ${kindLabel}.`;
     try {
       const data = (await res.json()) as { error?: string };
       if (data.error) msg = data.error;
@@ -238,7 +238,7 @@ export function DeleteEntityButton({
           open={dialogOpen}
           onOpenChange={setDialogOpen}
           tone="destructive"
-          title={`Delete ${kindLabel.toLowerCase()} “${name}”?`}
+          title={`Delete ${kindLabel} “${name}”?`}
           description={`This cannot be undone. Type “${name}” to confirm.`}
           body={
             <BlastRadiusList
@@ -246,9 +246,9 @@ export function DeleteEntityButton({
               asOf={preview.as_of}
             />
           }
-          confirmLabel={`Delete ${kindLabel.toLowerCase()}`}
+          confirmLabel={`Delete ${kindLabel}`}
           requireTypedConfirmation={{
-            label: `Type ${kindLabel.toLowerCase()} name to confirm`,
+            label: `Type ${kindLabel} name to confirm`,
             expected: preview.entity.name,
           }}
           onConfirm={handleConfirm}

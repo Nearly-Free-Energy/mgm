@@ -70,7 +70,7 @@ function onMount(model: ViewModel, log: Recorded, report: Report): void {
     if (value.synthetic && !found.some((el) => markedNear(el, /synthetic/i, others))) report("kinds", `does not mark "${value.text}" as synthetic`);
     if (value.derived && !found.some((el) => markedNear(el, /≈|derived|estimated/i, others))) report("kinds", `does not mark "${value.text}" as derived`);
   }
-  if (model.notice && !text.includes(model.notice.text)) report("kinds", `does not show the notice "${model.notice.text}"`);
+  if (model.notice && !model.notice.text.split("\n").every((line) => text.includes(line))) report("kinds", `does not show the notice "${model.notice.text}"`);
   if (model.kind === "collection") {
     const { columns, rows, totals, filters = [], empty } = model.body;
     if (rows.length === 0) {

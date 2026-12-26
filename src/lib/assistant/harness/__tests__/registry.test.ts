@@ -122,7 +122,7 @@ describe("tool registry guard", () => {
     for (const id of [FIXTURE_VIEW, "__proto__", "constructor", "toString", ""]) expect(registry.get(id), id).toBeUndefined();
   });
 
-  it("registers only the fixed read of the investigation view in production, and the view is listed", () => {
+  it("registers only the fixed read of the investigation view and the one calculation in production, and the view is listed", () => {
     expect(PRODUCTION_TOOLS).toEqual([
       {
         kind: "view-read",
@@ -130,10 +130,11 @@ describe("tool registry guard", () => {
         view: "operations.investigation",
         params: { id: "microgridId", operationId: "operationId" },
       },
+      { kind: "calculation", id: "investigate_stored" },
     ]);
     expect(readableViewIds(ASSISTANT_READS).has("operations.investigation")).toBe(true);
     const registry = ToolRegistry.define(PRODUCTION_TOOLS, readableViewIds(ASSISTANT_READS));
-    expect(registry.size).toBe(1);
+    expect(registry.size).toBe(2);
     // Each parameter is the view's own path segment, filled from the run's scope.
     expect(registry.get("read_investigation")).toMatchObject({ params: { id: "microgridId", operationId: "operationId" } });
   });

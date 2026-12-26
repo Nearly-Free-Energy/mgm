@@ -17,7 +17,7 @@ const MANAGER_ID = "7e560000-0000-4000-8009-000000000001";
 const ACCESS_ID = "7e560000-0000-4000-8008-000000000001";
 
 type Role = { role: string; scope_type: string; scope_id: string | null };
-type PgError = { code?: string; message: string };
+type PgError = { code?: string; message: string; details?: string };
 
 let currentUser: { id: string } | null;
 let roleRows: Role[];
@@ -159,8 +159,12 @@ describe("DELETE /api/tenants/[id]/access/[accessId]", () => {
 
   it.each([
     [{ code: "42501", message: "You do not have permission to manage access to this tenant." }, 403, "forbidden", "You do not have permission to manage access to this unit."],
-    [{ code: "P0002", message: "This tenant has no such access." }, 404, "access_not_found", "This address no longer has access to this unit."],
-    [{ code: "P0002", message: "Tenant not found." }, 404, "tenant_not_found", "Tenant not found"],
+    [{ code: "P0002", message: "This tenant has no such access.", details: "access_not_found" }, 404, "access_not_found", "This address no longer has access to this unit."],
+    [{ code: "P0002", message: "Tenant not found.", details: "tenant_not_found" }, 404, "tenant_not_found", "Tenant not found"],
+    // Matched by DETAIL, not by message (#227): a reworded message keeps
+    // its answer.
+    [{ code: "P0002", message: "No tenant by that id.", details: "tenant_not_found" }, 404, "tenant_not_found", "Tenant not found"],
+    [{ code: "P0002", message: "Tenant not found.", details: "access_not_found" }, 404, "access_not_found", "This address no longer has access to this unit."],
     [{ code: "XX000", message: "boom" }, 500, "tenant_access_failed", "Could not remove access. Retry the request."],
   ])("maps %j", async (error, status, code, copy) => {
     revokeResult = { data: null, error };

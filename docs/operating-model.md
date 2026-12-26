@@ -66,6 +66,13 @@ upgrading from the old names, in `docs/setup.md`, "Runtime configuration").
   microgrids on reserved `SYNTHETIC-EDGE-` edges; it is read when the
   runtime root loads and by edge registration. An invalid value is logged
   and counts as off.
+  `MGM_ANTHROPIC_API_KEY` (`src/lib/config/model-provider.ts`) is the
+  installation's key for MGM's own assistant's model provider: server-only,
+  read when the runtime root loads, never logged or serialized, and with
+  none set MGM registers no model provider (ADR-007 decision 5).
+  `MGM_ANTHROPIC_MODEL` (same module) names the model it calls, `claude-sonnet-5-5`
+  by default; a value that cannot be a model name registers no provider
+  rather than another model (ADR-009 decision 5).
 - **One source per request.** Browser, server and middleware (Node.js
   runtime) Supabase clients use the same validated values and cookie name;
   an internal Supabase URL on another host requires an explicit cookie name. The configuration-
@@ -95,7 +102,7 @@ upgrading from the old names, in `docs/setup.md`, "Runtime configuration").
    the database tests that assert it and the regenerated `database.gen.ts`,
    and a decision ships with the doc that records it.
 4. **Pull request.** Signed, signed-off commits (`git commit -s -S`). The
-   `Test`, `CodeQL`, and `Build` checks must pass; no hosting provider builds
+   `Test`, `Database tests` (both shards), `CodeQL`, and `Build` checks must pass; no hosting provider builds
    or checks pull requests. See "Merge controls" below and `CONTRIBUTING.md`.
 5. **Review.** The author, or a code owner for protected areas, reads the diff
    against the invariants above. Protected areas need approval from a code
@@ -124,7 +131,9 @@ checklist as boxes on each pull request. Keep the four in step.
 merge until it holds:
 
 1. A pull request exists; nothing goes to `main` directly.
-2. `Test`, `CodeQL` (both CodeQL entries) and `Build` are green.
+2. `Test`, `Database tests` (both shards, `Database tests 1/2` and
+   `Database tests 2/2`), `CodeQL` (both CodeQL entries) and `Build` are
+   green.
 3. Every commit is Verified (signed).
 4. Every commit is signed off (`Signed-off-by:`). No automated DCO check
    reports this, so the merger reads the commits. A merge commit that only
@@ -140,7 +149,8 @@ merge until it holds:
 
 | Check | Workflow | Notes |
 |---|---|---|
-| `Test` | `.github/workflows/test.yml` | types, lint, database rehearsals, full suite and a 360 px browser smoke against a local Supabase; Node.js 24 from `.nvmrc` |
+| `Test` | `.github/workflows/test.yml` | types, lint, database rehearsals, every vitest project but `rls`, a 360 px browser smoke, the export-and-restore test and the fresh-install key check against a local Supabase; Node.js 24 from `.nvmrc` |
+| `Database tests 1/2`, `Database tests 2/2` | `.github/workflows/test.yml` | the vitest project `rls` (the database-backed suites that run one file at a time), split by file into two shards, each against a local Supabase of its own; Node.js 24 from `.nvmrc` |
 | `CodeQL` | `.github/workflows/codeql.yml` | static security analysis |
 | `Build` | `.github/workflows/build.yml` | production build on Node.js 24, no hosting provider, no secrets; then the first-load byte budgets in `scripts/budgets/limits.json` |
 
@@ -178,8 +188,9 @@ uses isolated synthetic data. The `Build` job is the production-build gate.
 **Untrusted code gets no credentials.** The CI workflows run on the
 `pull_request` event with `permissions: contents: read` and read no repository
 secret (the CodeQL job also gets `security-events: write` to upload its
-results, and `Test` gets `packages: read` to pull the Supabase images from
-GHCR); never use `pull_request_target` to build or test fork code.
+results, and `Test` and `Database tests` get `packages: read` to pull the
+Supabase images from GHCR); never use `pull_request_target` to build or test
+fork code.
 
 **Only a published release gets write access.** The Release workflow
 (`.github/workflows/release.yml`) builds with a read-only token, both on
@@ -195,9 +206,8 @@ code. The workflow reads no secret and holds no hosting credentials; see
 - **Vercel** runs the release asset below; `package.json` `engines.node`
   (`>=24 <25`) agrees with its runtime.
 - **Container image** (`Dockerfile`): still `node:20-alpine`. Moving it to
-  Node 24 is a follow-up PR, linked from #33 and covered by the container
-  work in #51.
-- **`Test`** and **`Build`**: Node.js 24 from `.nvmrc`.
+  Node 24 is a follow-up PR, part of the container work tracked in #252.
+- **`Test`**, **`Database tests`** and **`Build`**: Node.js 24 from `.nvmrc`.
 - **Release asset** (`docs/releasing.md`): built on Node.js 24 from `.nvmrc`,
   and its functions declare the `nodejs24.x` runtime, taken from the same
   file. The build script refuses a different Node.js major version.
@@ -212,11 +222,16 @@ by hand.
 
 ## CI
 
-The `Test` job starts a local Supabase with the CLI version pinned in
-`package-lock.json`. It pulls service images from GHCR by setting
+The `Test` and `Database tests` jobs each start a local Supabase with the CLI
+version pinned in `package-lock.json`. `Database tests` runs the vitest
+project `rls` in two shards (`npm run test:rls -- --shard=1/2` and `2/2`), each
+with a Supabase of its own, and `Test` every other project
+(`npm run test:except-rls`), side by side;
+`src/lib/__tests__/ci-test-split.test.ts` fails while a project is run by
+neither job or by both. Each job pulls service images from GHCR by setting
 `SUPABASE_INTERNAL_IMAGE_REGISTRY=ghcr.io`, because the CLI default
 (`public.ecr.aws`) rate-limits anonymous pulls from shared runners. See
-`docs/adr/ADR-004-ci-supabase-image-source.md`. It logs in to GHCR with the job's read-only `GITHUB_TOKEN` (`packages: read`) first, because anonymous GHCR pulls are rate limited too. GHCR also throttles the CLI's parallel layer pulls, so the job restores the images from `actions/cache` (list in `.github/supabase-ci-images.txt`) and pre-pulls any missing one sequentially with short retries (GHCR, then the ECR mirror) before `supabase start`; refresh that list whenever the pinned CLI version changes (ADR-004, 22 Oct amendment).
+`docs/adr/ADR-004-ci-supabase-image-source.md`. It logs in to GHCR with the job's read-only `GITHUB_TOKEN` (`packages: read`) first, because anonymous GHCR pulls are rate limited too. GHCR also throttles the CLI's parallel layer pulls, so the job restores the images from `actions/cache` (list in `.github/supabase-ci-images.txt`) and pre-pulls any missing one sequentially with short retries (GHCR, then the ECR mirror) before `supabase start`; refresh that list whenever the pinned CLI version changes (ADR-004, 22 Oct amendment). Only `Test` saves that cache entry; `Database tests` restores it and never writes it.
 
 ## Security fixes
 
@@ -253,7 +268,8 @@ checks are run by hand:
 - Steps that only prepare an Actions runner are replaced by their local
   equivalent, not reproduced: the checkout is the combined result above,
   Node.js setup is the job's version installed locally, and the GHCR login,
-  image cache, and image pre-pull steps in `Test` are left out, because
+  image cache, and image pre-pull steps in `Test` and `Database tests` are
+  left out, because
   `supabase start` pulls any missing image itself. Where a job takes a value
   from a repository secret or from its `GITHUB_TOKEN`, they use a local,
   disposable value, never a real secret, or leave the step out if it only

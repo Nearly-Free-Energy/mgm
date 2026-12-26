@@ -31,7 +31,20 @@
  * `mgm do` (#299) runs billing.delete-period, a human-only typed action, with
  * the operator client's token through the bearer resolver, the catalog,
  * prepare and the route, with a scripted terminal typing the name, while
- * the route refuses the same token's write without the confirmation.
+ * the route refuses the same token's write without the confirmation; and
+ * `mgm do checks.record-result --from` a run's view sends the line's revision
+ * the view gave it (#531), so a fresh save is stored and a stale one is
+ * refused with the route's 409.
+ *
+ * The read commands (#298, #352) run against the real GUI host routes too,
+ * one case per route, signed in as a manager of two organizations and each
+ * asking for the second with --org (and --entity for the catalog), so a
+ * parameter name the CLI sends that the route does not read shows as the
+ * wrong organization's answer or a refusal, which the stand-in installation
+ * of the other read tests (fake-installation.ts) cannot show: `mgm places`
+ * (GET /api/gui/manifest), `mgm view` (GET /api/gui/view), `mgm actions`
+ * (GET /api/gui/catalog), `mgm signals` (GET /api/gui/signals) and
+ * `mgm search` (GET /api/gui/search).
  *
  * Opt-out: SKIP_RLS_TESTS=1, for running without a local Supabase.
  */
@@ -104,13 +117,22 @@ const F = {
   microgrid: "29710000-0000-4000-8002-000000000001",
   unit: "29710000-0000-4000-8005-000000000001",
   period: "29710000-0000-4000-8006-000000000001",
+  /** The second organization the read commands' manager manages, which they ask for with --org. */
+  org2: "29710000-0000-4000-8000-000000000002",
+  community2: "29710000-0000-4000-8001-000000000002",
+  microgrid2: "29710000-0000-4000-8002-000000000002",
+  unit2: "29710000-0000-4000-8005-000000000002",
 };
-const EMAIL = { staff: "mgm-cli-staff@test.local", tenant: "mgm-cli-tenant@test.local" };
+const EMAIL = { staff: "mgm-cli-staff@test.local", tenant: "mgm-cli-tenant@test.local", reader: "mgm-cli-reader@test.local" };
+/** Names only the second organization's records carry, so a search finds them there and nowhere else. */
+const SECOND = { org: "CLI second org", community: "CLI northern community", microgrid: "CLI northern grid", unit: "Northerner" };
 
 type Person = { userId: string; email: string; browser: SupabaseClient; browserToken: string };
 let svc: SupabaseClient;
 let staff: Person;
 let tenant: Person;
+/** The read commands' manager, of both organizations. */
+let reader: Person;
 let clientId = "";
 
 async function admin(method: string, path: string, json?: object) {
@@ -157,11 +179,19 @@ async function installation(input: string, init: RequestInit = {}): Promise<Resp
   if (route === "GET /api/auth/discovery") return (await import("@/app/api/auth/discovery/route")).GET(passed);
   if (route === "GET /api/gui/manifest") return (await import("@/app/api/gui/manifest/route")).GET(passed);
   if (route === "GET /api/gui/catalog") return (await import("@/app/api/gui/catalog/route")).GET(passed);
+  if (route === "GET /api/gui/view") return (await import("@/app/api/gui/view/route")).GET(passed);
+  if (route === "GET /api/gui/signals") return (await import("@/app/api/gui/signals/route")).GET(passed);
+  if (route === "GET /api/gui/search") return (await import("@/app/api/gui/search/route")).GET(passed);
   if (route === "POST /api/gui/prepare") return (await import("@/app/api/gui/prepare/route")).POST(passed);
   const period = route.match(/^DELETE \/api\/billing-periods\/([^/]+)$/);
   if (period) {
     const { DELETE } = await import("@/app/api/billing-periods/[periodId]/route");
     return DELETE(passed, { params: Promise.resolve({ periodId: period[1] }) });
+  }
+  const result = route.match(/^PUT \/api\/checks\/results\/([^/]+)$/);
+  if (result) {
+    const { PUT } = await import("@/app/api/checks/results/[resultId]/route");
+    return PUT(passed, { params: Promise.resolve({ resultId: result[1] }) });
   }
   if (route === "POST /api/auth/logout") return (await import("@/app/api/auth/logout/route")).POST(passed);
   return new Response("Not found", { status: 404 });
@@ -170,10 +200,11 @@ async function installation(input: string, init: RequestInit = {}): Promise<Resp
 type Counts = { refreshes: number };
 
 /** The CLI's fetch: the installation in this process, Supabase for real. */
-function cliFetch(counts: Counts, o: { mgmDown?: boolean } = {}): Fetch {
+function cliFetch(counts: Counts, o: { mgmDown?: boolean; beforePut?: () => Promise<void> } = {}): Fetch {
   return async (input, init = {}) => {
     if (input.startsWith(`${APP}/`)) {
       if (o.mgmDown) throw new TypeError("fetch failed");
+      if (init.method === "PUT") await o.beforePut?.();
       return installation(input, init);
     }
     if (input.endsWith("/auth/v1/oauth/token") && new URLSearchParams(String(init.body)).get("grant_type") === "refresh_token") {
@@ -216,7 +247,7 @@ async function approveInBrowser(person: Person, address: string): Promise<string
 }
 
 /** `mgm` as `person` would run it, at this installation, with `store`. */
-async function mgm(argv: string[], person: Person, store: Store, o: { counts?: Counts; mgmDown?: boolean; terminal?: Terminal } = {}) {
+async function mgm(argv: string[], person: Person, store: Store, o: { counts?: Counts; mgmDown?: boolean; beforePut?: () => Promise<void>; terminal?: Terminal } = {}) {
   let opened = "";
   const deps: Deps = {
     fetch: cliFetch(o.counts ?? { refreshes: 0 }, o),
@@ -265,13 +296,37 @@ describe.skipIf(skip)("mgm login, whoami and logout against the job's own Supaba
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", await mintServiceRoleJwt());
     vi.spyOn(console, "info").mockImplementation(() => {});
     svc = await serviceClient();
-    await cleanupTestData({ orgIds: [F.org], userEmails: Object.values(EMAIL) });
+    await cleanupTestData({ orgIds: [F.org, F.org2], userEmails: Object.values(EMAIL) });
 
     const inserts: [string, Record<string, unknown>[]][] = [
-      ["organizations", [{ id: F.org, name: "CLI org" }]],
-      ["communities", [{ id: F.community, org_id: F.org, name: "CLI community" }]],
-      ["microgrids", [{ id: F.microgrid, community_id: F.community, name: "CLI grid", currency: "UGX", timezone: "Africa/Kampala" }]],
-      ["tenants", [{ id: F.unit, microgrid_id: F.microgrid, display_name: "Renter", unit_label: "A1", primary_phone: "+256700000298" }]],
+      [
+        "organizations",
+        [
+          { id: F.org, name: "CLI org" },
+          { id: F.org2, name: SECOND.org },
+        ],
+      ],
+      [
+        "communities",
+        [
+          { id: F.community, org_id: F.org, name: "CLI community" },
+          { id: F.community2, org_id: F.org2, name: SECOND.community },
+        ],
+      ],
+      [
+        "microgrids",
+        [
+          { id: F.microgrid, community_id: F.community, name: "CLI grid", currency: "UGX", timezone: "Africa/Kampala" },
+          { id: F.microgrid2, community_id: F.community2, name: SECOND.microgrid, currency: "UGX", timezone: "Africa/Kampala" },
+        ],
+      ],
+      [
+        "tenants",
+        [
+          { id: F.unit, microgrid_id: F.microgrid, display_name: "Renter", unit_label: "A1", primary_phone: "+256700000298" },
+          { id: F.unit2, microgrid_id: F.microgrid2, display_name: SECOND.unit, unit_label: "N1", primary_phone: "+256700000352" },
+        ],
+      ],
       // A tenant-only person's manifest needs the tenant app on.
       ["mgm_plugins", [{ org_id: F.org, plugin_name: "tenant-app", version: "0.1.0", enabled: true }]],
     ];
@@ -279,12 +334,19 @@ describe.skipIf(skip)("mgm login, whoami and logout against the job's own Supaba
       const { error } = await svc.from(table).insert(rows);
       if (error) throw new Error(`[fixture] ${table}: ${error.message}`);
     }
-    const [staffUser, tenantUser] = await Promise.all([
+    const [staffUser, tenantUser, readerUser] = await Promise.all([
       createTestUser({ email: EMAIL.staff, role: "org_manager", scopeId: F.org }),
       createTestUser({ email: EMAIL.tenant, role: "tenant", scopeId: F.unit }),
+      createTestUser({
+        email: EMAIL.reader,
+        role: "org_manager",
+        scopeId: F.org,
+        extraRoles: [{ role: "org_manager", scopeType: "org", scopeId: F.org2 }],
+      }),
     ]);
     staff = await browserFor(staffUser.userId, EMAIL.staff);
     tenant = await browserFor(tenantUser.userId, EMAIL.tenant);
+    reader = await browserFor(readerUser.userId, EMAIL.reader);
 
     // Registered and listed as docs/setup.md registers and lists the CLI.
     const created = await admin("POST", "/admin/oauth/clients", {
@@ -304,7 +366,7 @@ describe.skipIf(skip)("mgm login, whoami and logout against the job's own Supaba
     vi.restoreAllMocks();
     if (svc && clientId) await svc.from("mgm_clients").delete().eq("client_id", clientId);
     if (clientId) await admin("DELETE", `/admin/oauth/clients/${clientId}`);
-    if (svc) await cleanupTestData({ orgIds: [F.org], userEmails: Object.values(EMAIL) });
+    if (svc) await cleanupTestData({ orgIds: [F.org, F.org2], userEmails: Object.values(EMAIL) });
   }, 60_000);
 
   it("signs a staff member in, names them, refreshes once for two commands, and logs out of that session only", async () => {
@@ -412,6 +474,56 @@ describe.skipIf(skip)("mgm login, whoami and logout against the job's own Supaba
     }
   });
 
+  it("records a site check line from the run's view with the line's revision: a fresh save is stored, a stale one refused (#531)", async () => {
+    const { store, cleanup } = await temporaryStore();
+    try {
+      const { error } = await svc.from("mgm_plugins").insert({ org_id: F.org, plugin_name: "site-checks", version: "0.1.0", enabled: true });
+      expect(error).toBeNull();
+      const rpc = async (name: string, args: Record<string, unknown>) => {
+        const { data, error } = await staff.browser.rpc(name, args);
+        expect(error, name).toBeNull();
+        return data;
+      };
+      const version = await rpc("fn_site_checks_import", {
+        _org_id: F.org,
+        _checklist: { name: "CLI checks", version: "1", lines: [{ ref: "1.01", section: "Labels", title: "Labels", what: "Look.", look_for: "Fitted." }] },
+      });
+      const run = await rpc("fn_site_checks_start_run", { _microgrid_id: F.microgrid, _version_id: version, _title: null });
+      expect((await mgm(["login", "--url", APP], staff, store)).code).toBe(0);
+
+      const link = `/microgrids/${F.microgrid}/checks/${run}`;
+      const seen = JSON.parse((await mgm(["view", link, "--json"], staff, store)).out);
+      const [line] = seen.model.ext.data.lines;
+      expect(line).toMatchObject({ ref: "1.01", revision: 0 });
+      const stored = async () => (await svc.from("check_results").select("status, comment, revision").eq("id", line.result).single()).data;
+      const record = (input: object, o: { beforePut?: () => Promise<void> } = {}) =>
+        mgm(["do", "checks.record-result", "--from", link, "--input", JSON.stringify(input), "--json"], staff, store, o);
+
+      // Fresh: the view's revision is the line's.
+      const fresh = await record({ status: "meets", reading: null, comment: "From the terminal." });
+      expect(fresh.err).toBe("");
+      expect(fresh.code).toBe(0);
+      expect(await stored()).toEqual({ status: "meets", comment: "From the terminal.", revision: 1 });
+
+      // Someone else saves the line after mgm do read the view and before its write.
+      const stale = await record(
+        { status: "not_applicable", reading: null, comment: null },
+        { beforePut: async () => void (await rpc("fn_site_checks_record", { _result_id: line.result, _status: "fails", _reading: null, _comment: "From the page." })) },
+      );
+      expect(stale.code).not.toBe(0);
+      expect(JSON.parse(stale.out)).toMatchObject({ code: "site_checks_result_changed" });
+      expect(await stored()).toEqual({ status: "fails", comment: "From the page.", revision: 2 });
+
+      // A revision given in the values, from an earlier mgm view --json, is the one sent.
+      const earlier = await record({ status: "not_applicable", reading: null, comment: null, revision: line.revision });
+      expect(JSON.parse(earlier.out)).toMatchObject({ code: "site_checks_result_changed" });
+      expect(await stored()).toEqual({ status: "fails", comment: "From the page.", revision: 2 });
+    } finally {
+      await svc.from("mgm_plugins").delete().eq("org_id", F.org).eq("plugin_name", "site-checks");
+      await cleanup();
+    }
+  });
+
   it("does the same for a person whose rows are all tenant rows", async () => {
     const { store, cleanup } = await temporaryStore();
     try {
@@ -444,5 +556,95 @@ describe.skipIf(skip)("mgm login, whoami and logout against the job's own Supaba
     } finally {
       await cleanup();
     }
+  });
+
+  describe("the read commands against the real GUI host routes (#352)", () => {
+    let store: Store;
+    let cleanup: () => Promise<void> = async () => {};
+
+    beforeAll(async () => {
+      ({ store, cleanup } = await temporaryStore());
+      const login = await mgm(["login", "--url", APP], reader, store);
+      expect(login.err).toBe("");
+      expect(login.code).toBe(0);
+    });
+
+    afterAll(async () => {
+      if (store) await mgm(["logout"], reader, store);
+      await cleanup();
+    });
+
+    /** `mgm <argv> --json` as the reader: it succeeds, and stdout is one JSON value. */
+    async function read(argv: string[]) {
+      const result = await mgm([...argv, "--json"], reader, store);
+      expect(result.err).toBe("");
+      expect(result.code).toBe(0);
+      return JSON.parse(result.out);
+    }
+
+    it("mgm places reads GET /api/gui/manifest for the organization --org names", async () => {
+      for (const [org, name, community, microgrid] of [
+        [F.org, "CLI org", F.community, F.microgrid],
+        [F.org2, SECOND.org, F.community2, F.microgrid2],
+      ]) {
+        const answer = await read(["places", "--org", org]);
+        expect(answer.org).toEqual({ id: org, name });
+        expect(answer.tenant_only).toBe(false);
+        expect(answer.orgs.map((o: { id: string }) => o.id).sort()).toEqual([F.org, F.org2].sort());
+        const ids = answer.places.map((p: { id: string }) => p.id);
+        expect(ids).toEqual(expect.arrayContaining([community, microgrid]));
+        expect(ids).not.toContain(org === F.org ? F.microgrid2 : F.microgrid);
+      }
+    });
+
+    it("mgm view reads GET /api/gui/view with the link, given ?org= by --org", async () => {
+      const answer = await read(["view", "/billing", "--org", F.org2]);
+      expect(answer.href).toBe(`/billing?org=${F.org2}`);
+      expect(answer.org).toEqual({ id: F.org2, name: SECOND.org });
+      expect(answer.model.org).toBe(F.org2);
+      expect(answer.contract_note).toBeNull();
+    });
+
+    it("mgm view reads a microgrid's site check runs, a view at the path of a page.tsx page (#525)", async () => {
+      const answer = await read(["view", `/microgrids/${F.microgrid2}/checks`]);
+      expect(answer.org).toEqual({ id: F.org2, name: SECOND.org });
+      expect(answer.model).toMatchObject({ view: "checks.runs", org: F.org2, body: { rows: [], empty: { title: "No runs yet" } } });
+      // Site checks is off for the organization (no state row): its runs stay readable, under the gate's notice.
+      expect(answer.model.notice.text).toContain("Site checks is turned off");
+    });
+
+    it("mgm actions reads GET /api/gui/catalog for an organization (--org) and for a record (--entity)", async () => {
+      const inOrg = await read(["actions", "--org", F.org2]);
+      expect(inOrg.org).toEqual({ id: F.org2, name: SECOND.org });
+      expect(inOrg.actions.map((a: { id: string }) => a.id)).toContain("community.create-microgrid");
+
+      const onRecord = await read(["actions", "--entity", `microgrid:${F.microgrid2}`]);
+      expect(onRecord.org).toEqual({ id: F.org2, name: SECOND.org });
+      expect(onRecord.entities).toEqual([expect.objectContaining({ kind: "microgrid", id: F.microgrid2 })]);
+      expect(onRecord.actions.map((a: { id: string }) => a.id)).toContain("community.update-microgrid");
+    });
+
+    it("mgm signals reads GET /api/gui/signals for the organization --org names", async () => {
+      const answer = await read(["signals", "--org", F.org2]);
+      expect(answer.org).toEqual({ id: F.org2, name: SECOND.org });
+      expect(answer.signals.org).toBe(F.org2);
+    });
+
+    it("mgm search reads GET /api/gui/search with the text, its prefix and the organization", async () => {
+      const places = await read(["search", "@northern", "--org", F.org2]);
+      expect(places).toMatchObject({ org: { id: F.org2, name: SECOND.org }, query: "northern", prefix: "@" });
+      expect(places.hits.map((h: { kind: string; id: string }) => `${h.kind}:${h.id}`).sort()).toEqual(
+        [`community:${F.community2}`, `microgrid:${F.microgrid2}`].sort(),
+      );
+
+      const records = await read(["search", `#${SECOND.unit}`, "--org", F.org2]);
+      expect(records.prefix).toBe("#");
+      expect(records.hits.map((h: { kind: string; id: string }) => `${h.kind}:${h.id}`)).toEqual([`tenant:${F.unit2}`]);
+
+      // The same text in the other organization finds none of the second's records.
+      const elsewhere = await read(["search", "@northern", "--org", F.org]);
+      expect(elsewhere.org.id).toBe(F.org);
+      expect(elsewhere.hits).toEqual([]);
+    });
   });
 });

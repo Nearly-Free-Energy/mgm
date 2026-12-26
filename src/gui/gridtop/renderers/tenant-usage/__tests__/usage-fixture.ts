@@ -68,6 +68,9 @@ function tiers(buckets: Bucket[]): (1 | 2 | 3 | 4 | null)[] {
   return buckets.map((b) => (hasFigure(b) ? (max > 0 ? (Math.min(4, Math.max(1, Math.ceil((4 * b.kwh!) / max))) as 1 | 2 | 3 | 4) : 1) : null));
 }
 
+/** A day's decimals, as the builder's dayDigits: 1, or 2 under 1 kWh, in the calendar and as the day's total. */
+const dayDigits = (b: Bucket) => (b.kwh !== null && b.kwh < 1 ? 2 : 1);
+
 function usageValue(b: Bucket, synthetic: boolean, digits: number): Value {
   if (hasFigure(b)) return energy(b.kwh!, digits, synthetic);
   if (b.state === "partial") return dash;
@@ -176,7 +179,7 @@ export function monthModel(o: MonthOptions = {}): ModelOf<"collection"> {
         const note = b.state === "partial" ? "So far today" : b.state === "no-meter" ? "No meter on this day" : null;
         return {
           id: b.key,
-          cells: { date: { t: "date", v: b.key, text: shortDate(b.key) }, usage: usageValue(b, synthetic, 1), ...(note ? { note: text(note) } : {}) },
+          cells: { date: { t: "date", v: b.key, text: shortDate(b.key) }, usage: usageValue(b, synthetic, dayDigits(b)), ...(note ? { note: text(note) } : {}) },
           actions: [],
         };
       });
@@ -199,7 +202,7 @@ export function monthModel(o: MonthOptions = {}): ModelOf<"collection"> {
       day: i + 1,
       state: b.state,
       kwh: b.kwh,
-      text: b.state === "future" ? "" : usageValue(b, synthetic, 1).text,
+      text: b.state === "future" ? "" : usageValue(b, synthetic, dayDigits(b)).text,
       note: b.state === "partial" ? "So far today" : b.state === "no-meter" ? "No meter on this day" : null,
       tier: tier[i],
       href: b.state === "future" ? null : dayHref(b.key, links),
@@ -289,7 +292,7 @@ export function dayModel(o: DayOptions = {}): ModelOf<"collection"> {
             cells: { hour: text(h.label), usage: usageValue(b, synthetic, 2), ...(b.note ? { note: text(b.note) } : {}) },
             actions: [],
           }));
-  const total = footer(buckets, { synthetic, current: isToday, problem: o.problem !== undefined, unit: ["hour", "hours"], digits: 2 });
+  const total = footer(buckets, { synthetic, current: isToday, problem: o.problem !== undefined, unit: ["hour", "hours"], digits: 1 });
   const month = date.slice(0, 7);
   const previous = addDays(date, -1);
   const next = isToday || o.next === null ? null : addDays(date, 1);

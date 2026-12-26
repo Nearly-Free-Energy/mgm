@@ -825,5 +825,7 @@ describe.skipIf(process.platform === "win32")("config.json", () => {
     for (const address of typed) expect(await store.aliasOf(address)).toBe(ORIGIN);
     expect(await store.currentInstallation()).toBe(ORIGIN);
     expect((await readdir(store.base)).sort()).toEqual(["config.json"]);
-  });
+    // The twelve writers take turns on one lock, about 4 s on a CI runner, so
+    // the default limit of 5 s fails a slow one.
+  }, 20_000);
 });

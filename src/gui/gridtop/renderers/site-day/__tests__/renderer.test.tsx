@@ -161,6 +161,8 @@ describe("Gridtop's site-day renderer", () => {
     await draw(dayModel());
     expect(screen.getByRole("heading", { level: 1 }).className).toContain("gt:sr-only");
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Thu, 05 Nov 2026");
+    // Off its own page no window bar shows the day, so the heading stays in sight.
+    expect(screen.getByRole("heading", { level: 2 }).className).not.toContain("sr-only");
   });
 
   it("heads today with how far it was read", async () => {
@@ -379,6 +381,10 @@ describe("Gridtop's window bar over a bespoke renderer", () => {
     expect(within(bar).queryByRole("button", { name: "Actions" })).toBeNull();
     for (const name of [POKE_LABEL, "Export CSV"]) expect(screen.getAllByRole("button", { name })).toHaveLength(1);
     for (const name of ["Previous day", "Today"]) expect(screen.getAllByRole("link", { name })).toHaveLength(1);
+    // The bar's subtitle shows the day from 600 px, so the picker's heading is
+    // for screen readers only there, and stays on phones (#238).
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 2, name: "Thu, 05 Nov 2026" }).className).toContain("gt:medium:sr-only");
   });
 
   it("still shows a generic view's actions and links", async () => {

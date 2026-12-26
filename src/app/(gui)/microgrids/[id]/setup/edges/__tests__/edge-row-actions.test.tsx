@@ -74,7 +74,7 @@ vi.mock("@/components/forms/DeleteEntityButton", () => ({
         if (mockPreviewError) onPreviewError?.(mockPreviewError);
       }}
     >
-      Delete Edge stub
+      Delete edge stub
     </button>
   ),
 }));

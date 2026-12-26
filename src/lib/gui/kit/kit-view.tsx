@@ -26,7 +26,7 @@ import { useLive } from "../host/client/live";
 import { Link, usePathname } from "../host/client/navigation";
 import { RawViewAt } from "./raw-view";
 import { Value, ageText, linksItself } from "./value";
-import { ActionButton, BUTTON, LinkItem, ViewHeader } from "./view-parts";
+import { ActionButton, BUTTON, HeadingAt, LinkItem, ViewHeader } from "./view-parts";
 
 type Ages = Pick<LiveState, "ageSeconds" | "stale">;
 
@@ -39,30 +39,49 @@ const CELL = "px-2 py-1.5 align-top";
  * actions, links and the views attached as tabs (a window bar), so the
  * header keeps only a visually hidden heading and the notice. A GUI passes
  * it from its own View.
+ *
+ * `section`: the view is drawn as a section of another page, below that
+ * page's own h1, so its title is an h2 and its record sections', tiles' and
+ * embedded views' titles h3. It still loads and polls as a page view does
+ * (tiles, live, embeds); only the heading levels move down one, all of them
+ * (#238).
  */
-export function KitView({ model, headerInShell }: ViewProps & { headerInShell?: boolean }) {
-  return <KitViewAt model={model} depth={0} headerInShell={headerInShell} />;
+export function KitView({ model, headerInShell, section }: ViewProps & { headerInShell?: boolean; section?: boolean }) {
+  return <KitViewAt model={model} depth={0} headingDepth={section === true ? 1 : 0} headerInShell={headerInShell} />;
 }
 
-function KitViewAt({ model, depth, headerInShell }: { model: ViewModel; depth: number; headerInShell?: boolean }) {
+/** `headingDepth` sets the heading levels only, and defaults to `depth`. */
+function KitViewAt({
+  model,
+  depth,
+  headingDepth = depth,
+  headerInShell,
+}: {
+  model: ViewModel;
+  depth: number;
+  headingDepth?: number;
+  headerInShell?: boolean;
+}) {
   // An embedded view is drawn from its own model and does not poll the page's path.
   const own = useMemo(() => (depth === 0 ? model : { ...model, live: undefined }), [model, depth]);
   const live = useLive(own);
   const m = live.model;
-  const body = renderBody(m, live, depth);
-  if (body === null) return <RawViewAt model={m} depth={depth} />;
-  const hide = m.kind === "collection" && m.body.rows.length === 0 ? m.body.empty.action?.action : undefined;
-  const inShell = depth === 0 && headerInShell === true;
   // Tiles are loaded and drawn below the body; the host lists none on a view
   // loaded inside another, so a tile never loads tiles of its own.
   const tiles = depth === 0 ? m.attached.filter((a) => a.hint === "tile") : [];
+  // A page with tiles draws its empty state at the tiles' full width, so the
+  // two line up instead of a centred card above a left-aligned grid (#238).
+  const body = renderBody(m, live, depth, tiles.length > 0, headingDepth);
+  if (body === null) return <RawViewAt model={m} depth={headingDepth} />;
+  const hide = m.kind === "collection" && m.body.rows.length === 0 ? m.body.empty.action?.action : undefined;
+  const inShell = depth === 0 && headerInShell === true;
   // The shell draws views attached as tabs among its own tabs.
   const attached = m.attached.filter((a) => !(inShell && a.hint === "tab") && !tiles.includes(a));
   return (
     <article className="flex flex-col gap-4" data-gui-view={m.view} data-gui-kind={m.kind}>
-      <ViewHeader model={m} depth={depth} hide={hide} inShell={inShell} />
+      <ViewHeader model={m} depth={headingDepth} hide={hide} inShell={inShell} />
       {body}
-      {tiles.length > 0 && <Tiles tiles={tiles} page={model} />}
+      {tiles.length > 0 && <Tiles tiles={tiles} page={model} headingDepth={headingDepth} />}
       {attached.length > 0 && (
         <nav aria-label="Related views">
           <ul className="flex flex-wrap gap-3 text-dense">
@@ -105,18 +124,20 @@ const TILE_NOT_LOADED = "This tile could not be loaded.";
  * `{ ...model, live: undefined }` does) must not reload the tiles each time.
  * A refresh whose answer is the same as the last leaves them as they are.
  */
-function Tiles({ tiles, page }: { tiles: Attached[]; page: ViewModel }) {
+function Tiles({ tiles, page, headingDepth }: { tiles: Attached[]; page: ViewModel; headingDepth: number }) {
   const pageKey = useMemo(() => JSON.stringify(page), [page]);
   return (
-    <section aria-label="At a glance" className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-2">
+    // Two columns only for two tiles or more: a single tile spans the page.
+    <section aria-label="At a glance" className={cn("grid grid-cols-1 gap-4", tiles.length > 1 && "min-[600px]:grid-cols-2")}>
       {tiles.map((tile) => (
-        <Tile key={`${tile.view} ${tile.href}`} entry={tile} pageKey={pageKey} />
+        <Tile key={`${tile.view} ${tile.href}`} entry={tile} pageKey={pageKey} headingDepth={headingDepth} />
       ))}
     </section>
   );
 }
 
-function Tile({ entry, pageKey }: { entry: Attached; pageKey: string }) {
+/** `headingDepth` is the page's: the tile's title is one level below the page's title. */
+function Tile({ entry, pageKey, headingDepth }: { entry: Attached; pageKey: string; headingDepth: number }) {
   const [loaded, setLoaded] = useState<{ load: number; out: ViewModel | ActionResult } | null>(null);
   const loads = useRef(0);
   useEffect(() => {
@@ -132,9 +153,14 @@ function Tile({ entry, pageKey }: { entry: Attached; pageKey: string }) {
     // `pageKey` is read only as a signal: a page model that says something new loads the tile again.
   }, [entry.href, pageKey]);
 
+  const heading = (
+    <HeadingAt level={headingDepth + 2} className="text-title font-semibold text-foreground">
+      {entry.title}
+    </HeadingAt>
+  );
   const note = (text: string) => (
     <div className="flex flex-col gap-2">
-      <h2 className="text-title font-semibold text-foreground">{entry.title}</h2>
+      {heading}
       <p role="status" className="text-dense text-muted-foreground">
         {text}
       </p>
@@ -142,37 +168,48 @@ function Tile({ entry, pageKey }: { entry: Attached; pageKey: string }) {
   );
   let body: ReactNode;
   if (loaded === null) {
-    body = <div role="status" aria-busy="true" aria-label={`Loading ${entry.title}`} className="h-32 motion-safe:animate-pulse rounded-md bg-muted" />;
+    body = (
+      <div className="flex flex-col gap-2">
+        {heading}
+        <div role="status" aria-busy="true" aria-label={`Loading ${entry.title}`} className="h-32 motion-safe:animate-pulse rounded-md bg-muted" />
+      </div>
+    );
   } else if (loaded.out.type !== "view") {
     body = note(loaded.out.ok ? TILE_NOT_LOADED : loaded.out.message);
   } else {
     body = (
       // Keyed by the load, so a tile that failed to draw is tried again with the next answer.
       <TileBoundary key={loaded.load} fallback={note(TILE_NOT_LOADED)}>
-        <KitViewAt model={loaded.out} depth={1} />
+        <KitViewAt model={loaded.out} depth={1} headingDepth={headingDepth + 1} />
       </TileBoundary>
     );
   }
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4" data-gui-tile={entry.view}>
       {body}
+      {/* The tile's heading shows the title above, while it loads, once it
+          has loaded (the loaded view's own heading) and when it failed, and a
+          title set mid-sentence would read "Open Current billing periods"
+          (#238); it stays in the accessible name, which starts with the
+          visible "Open". */}
       <Link href={entry.href} className="inline-flex items-center self-start text-dense text-primary hover:underline">
-        Open {entry.title}
+        <span aria-hidden="true">Open</span>
+        <span className="sr-only">{`Open ${entry.title}`}</span>
       </Link>
     </div>
   );
 }
 
-function renderBody(model: ViewModel, ages: Ages, depth: number): ReactNode | null {
+function renderBody(model: ViewModel, ages: Ages, depth: number, wide = false, headingDepth = depth): ReactNode | null {
   switch (model.kind) {
     case "collection":
-      return <Collection body={model.body} ages={ages} />;
+      return <Collection body={model.body} ages={ages} wide={wide} />;
     case "record":
-      return <RecordBody body={model.body} ages={ages} depth={depth} />;
+      return <RecordBody body={model.body} ages={ages} depth={headingDepth} />;
     case "metrics":
       return <Metrics body={model.body} ages={ages} />;
     case "feed":
-      return <Feed model={model} ages={ages} depth={depth} />;
+      return <Feed model={model} ages={ages} depth={depth} headingDepth={headingDepth} />;
     case "flow":
       return <Flow body={model.body} />;
     default:
@@ -182,7 +219,8 @@ function renderBody(model: ViewModel, ages: Ages, depth: number): ReactNode | nu
 
 const ROW_LINK = "inline-flex items-center";
 
-function Collection({ body, ages }: { body: ModelOf<"collection">["body"]; ages: Ages }) {
+/** `wide`: the empty state spans the page instead of a centred card (a page with tiles). */
+function Collection({ body, ages, wide = false }: { body: ModelOf<"collection">["body"]; ages: Ages; wide?: boolean }) {
   const empty = body.rows.length === 0;
   const filters = body.filters ?? [];
   // At zero rows a filter with no count counts as empty (rule 6): the server sends counts to keep filters.
@@ -212,6 +250,7 @@ function Collection({ body, ages }: { body: ModelOf<"collection">["body"]; ages:
       )}
       {empty ? (
         <EmptyState
+          className={wide ? "mx-0 max-w-none" : undefined}
           title={body.empty.title}
           body={body.empty.text ?? null}
           cta={body.empty.action && <ActionButton actionRef={body.empty.action} />}
@@ -280,10 +319,9 @@ function Collection({ body, ages }: { body: ModelOf<"collection">["body"]; ages:
 }
 
 function RecordBody({ body, ages, depth }: { body: ModelOf<"record">["body"]; ages: Ages; depth: number }) {
-  const Heading = depth === 0 ? "h2" : "h3";
   return body.sections.map((section, i) => (
     <section key={i} className="flex flex-col gap-2">
-      {section.title && <Heading className="text-body font-semibold text-foreground">{section.title}</Heading>}
+      {section.title && <HeadingAt level={depth + 2} className="text-body font-semibold text-foreground">{section.title}</HeadingAt>}
       <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-dense min-[600px]:grid-cols-[minmax(0,14rem)_1fr]">
         {section.fields.map((field) => (
           <Fragment key={field.key}>
@@ -383,7 +421,7 @@ function PointTime({ at }: { at: string }) {
   return <LocalDate value={at} opts={{ ...LOCAL_DATE_TIME_OPTS, timeZone }} suppressHydrationWarning={!timeZone} />;
 }
 
-function Feed({ model, ages, depth }: { model: ModelOf<"feed">; ages: Ages; depth: number }) {
+function Feed({ model, ages, depth, headingDepth }: { model: ModelOf<"feed">; ages: Ages; depth: number; headingDepth: number }) {
   const { body } = model;
   return (
     <section className="flex flex-col gap-3">
@@ -397,7 +435,7 @@ function Feed({ model, ages, depth }: { model: ModelOf<"feed">; ages: Ages; dept
                 {age !== null && ` · ${ageText(age)}`}
               </p>
               <RichText rich={entry.text} ages={ages} />
-              {entry.embed && <Embed embed={entry.embed} ages={ages} depth={depth} />}
+              {entry.embed && <Embed embed={entry.embed} ages={ages} depth={depth} headingDepth={headingDepth} />}
             </li>
           );
         })}
@@ -440,13 +478,14 @@ function RichText({ rich, ages }: { rich: Rich; ages: Ages }) {
   return <div className="flex flex-col gap-1 text-body text-foreground">{out}</div>;
 }
 
-function Embed({ embed, ages, depth }: { embed: EmbedOf<ActionRef, EmbeddedView>; ages: Ages; depth: number }) {
+/** `headingDepth` is the feed's view's: an embedded view's title is one level below it. */
+function Embed({ embed, ages, depth, headingDepth }: { embed: EmbedOf<ActionRef, EmbeddedView>; ages: Ages; depth: number; headingDepth: number }) {
   switch (embed.type) {
     case "view":
       // One level deep; a view embedded in an embedded view is a link.
       return depth === 0 ? (
         <div className="rounded-md border border-border p-3">
-          <KitViewAt model={embed.model} depth={1} />
+          <KitViewAt model={embed.model} depth={1} headingDepth={headingDepth + 1} />
         </div>
       ) : (
         <Link href={embed.href}>{embed.model.title}</Link>

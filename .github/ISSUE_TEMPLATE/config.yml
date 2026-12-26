@@ -1,0 +1,13 @@
+# Blank issues stay on: maintainers file design and tracking issues that fit
+# no form. The links send what does not belong in a public issue elsewhere.
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Nearly-Free-Energy/mgm/security/advisories/new
+    about: Privately, never in a public issue. SECURITY.md says what to include and what happens next.
+  - name: Ask a question or suggest an idea
+    url: https://github.com/Nearly-Free-Energy/mgm/discussions
+    about: Questions, ideas and feature requests start as a discussion.
+  - name: Read the documentation
+    url: https://nearly-free-energy.github.io/mgm/
+    about: Installing, operating and extending MGM.

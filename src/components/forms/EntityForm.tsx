@@ -262,10 +262,10 @@ function titleFor(props: EntityFormProps): string {
   const verb = props.mode === "create" ? "Add" : "Edit";
   const noun =
     props.entity === "organization"
-      ? "Organization"
+      ? "organization"
       : props.entity === "community"
-        ? "Community"
-        : "Microgrid";
+        ? "community"
+        : "microgrid";
   return `${verb} ${noun}`;
 }
 

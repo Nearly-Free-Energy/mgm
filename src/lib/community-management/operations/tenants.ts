@@ -14,6 +14,8 @@ import {
   accessDenied,
   mapRlsError,
   requireScopedAccess,
+  lookupOrganization,
+  lookupUnavailable,
   UUID_RE,
 } from "./shared";
 import {
@@ -27,6 +29,8 @@ import {
 const ACCOUNT_NUMBER_MAX_LENGTH = 30;
 const METER_SERIAL_MAX_LENGTH = 50;
 const METER_TYPE_MAX_LENGTH = 50;
+// The tenants_tax_id_shape CHECK holds the same bound (20261212200000).
+const TAX_ID_MAX_LENGTH = 40;
 const CUSTOMER_TYPES = new Set(["residential", "commercial"]);
 
 const ALLOWED_UPDATE_FIELDS = new Set([
@@ -43,6 +47,7 @@ const ALLOWED_UPDATE_FIELDS = new Set([
   "geography_notes",
   "device_id",
   "account_number",
+  "tax_id",
   "meter_serial",
   "meter_type",
   "customer_type",
@@ -253,7 +258,11 @@ export async function createTenantOperation(
 
   // Preserve the route contract: RLS decides cross-microgrid access, so an
   // invisible parent microgrid surfaces as 403 here.
-  const resolved = await repo.getMicrogridOrganization(parsed.data.microgridId);
+  const lookup = await lookupOrganization("microgrid", () =>
+    repo.getMicrogridOrganization(parsed.data.microgridId)
+  );
+  if (!lookup.ok) return lookup;
+  const resolved = lookup.value;
   if (!resolved) {
     return accessDenied("Not authorized to create a tenant on this microgrid.");
   }
@@ -346,6 +355,7 @@ type TenantFieldUpdate = {
   address_postal_code?: string | null;
   geography_notes?: string | null;
   account_number?: string | null;
+  tax_id?: string | null;
   meter_serial?: string | null;
   meter_type?: string;
   customer_type?: string;
@@ -420,6 +430,7 @@ function parseUpdateInput(
     "address_postal_code",
     "geography_notes",
     "account_number",
+    "tax_id",
     "meter_serial",
   ] as const;
   for (const field of stringFields) {
@@ -433,12 +444,15 @@ function parseUpdateInput(
           reason: `invalid_${field}`,
         });
       }
-      if (
-        (field === "account_number" && parsed !== null && parsed.length > ACCOUNT_NUMBER_MAX_LENGTH) ||
-        (field === "meter_serial" && parsed !== null && parsed.length > METER_SERIAL_MAX_LENGTH)
-      ) {
-        const max =
-          field === "account_number" ? ACCOUNT_NUMBER_MAX_LENGTH : METER_SERIAL_MAX_LENGTH;
+      const max =
+        field === "account_number"
+          ? ACCOUNT_NUMBER_MAX_LENGTH
+          : field === "meter_serial"
+            ? METER_SERIAL_MAX_LENGTH
+            : field === "tax_id"
+              ? TAX_ID_MAX_LENGTH
+              : null;
+      if (max !== null && parsed !== null && parsed.length > max) {
         return communityFailure({
           status: 400,
           code: `tenant_${field}_too_long`,
@@ -534,15 +548,21 @@ export async function updateTenantOperation(
   // RLS-filtered fetch: a missing or hidden tenant is a 404, preserving
   // the route contract.
   const { data: existing, error: fetchError } = await repo.findTenant(id);
-  if (fetchError || !existing) {
+  // A read that failed is a 503 a retry may clear, not a missing tenant (#366).
+  if (fetchError) return lookupUnavailable("tenant");
+  if (!existing) {
     return communityFailure({
       status: 404,
       code: "tenant_not_found",
-      message: fetchError?.message ?? "Tenant not found",
+      message: "Tenant not found",
     });
   }
 
-  const resolved = await repo.getMicrogridOrganization(existing.microgrid_id);
+  const lookup = await lookupOrganization("microgrid", () =>
+    repo.getMicrogridOrganization(existing.microgrid_id)
+  );
+  if (!lookup.ok) return lookup;
+  const resolved = lookup.value;
   if (!resolved) {
     return accessDenied("You do not have permission to update this tenant.");
   }
@@ -717,7 +737,9 @@ export async function deleteTenantOperation(
   }
 
   const { data: existing, error: fetchError } = await repo.findTenant(id);
-  if (fetchError || !existing) {
+  // A read that failed is a 503 a retry may clear, not a missing tenant (#366).
+  if (fetchError) return lookupUnavailable("tenant");
+  if (!existing) {
     return communityFailure({
       status: 404,
       code: "tenant_not_found",
@@ -725,7 +747,11 @@ export async function deleteTenantOperation(
     });
   }
 
-  const resolved = await repo.getMicrogridOrganization(existing.microgrid_id);
+  const lookup = await lookupOrganization("microgrid", () =>
+    repo.getMicrogridOrganization(existing.microgrid_id)
+  );
+  if (!lookup.ok) return lookup;
+  const resolved = lookup.value;
   if (!resolved) {
     return accessDenied("You do not have permission to delete this tenant.");
   }

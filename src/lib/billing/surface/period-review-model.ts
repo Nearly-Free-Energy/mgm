@@ -23,6 +23,7 @@ import { meterCoverage, type PrimaryMeterLink } from "../meter-coverage";
 import { periodHistoryHref } from "./period-history-model";
 import type { PeriodReviewExtData } from "./period-review-ext";
 import { periodLabel } from "./period-label";
+import { tenantRowLabel } from "@/lib/tenant-label";
 
 /** Every cell and total key the view emits, besides the per-tier ones under PERIOD_REVIEW_PREFIXES. */
 export const PERIOD_REVIEW_KEYS = ["tenant", "begin", "end", "usage", "total", "source", "payment", "entered"] as const;
@@ -169,6 +170,8 @@ export type ReviewBill = {
 export type ReviewTenant = {
   id: string;
   display_name: string;
+  /** Shown beside the name, so same-named tenants can be told apart (#238 § 7). */
+  unit_label?: string | null;
   /** The tenant's primary meter has an OpenEMS component and edge, so generation can read it. */
   edgeAvailable: boolean;
   /** A primary meter assignment overlaps the period, so the usage route refuses a correction. */
@@ -297,7 +300,8 @@ export function buildPeriodReviewModel(i: PeriodReviewInput): LoadedModel<"colle
     const bill = billByTenant.get(tenant.id);
     if (!bill) return [];
     // As the host links a tenant (src/lib/gui/host/server/entities.ts): the tenant's own page.
-    const tenantRef = { kind: "tenant", id: tenant.id, label: tenant.display_name, href: `/microgrids/${microgrid.id}/setup/tenants/${tenant.id}` } as const;
+    const label = tenantRowLabel(tenant.display_name, tenant.unit_label);
+    const tenantRef = { kind: "tenant", id: tenant.id, label, href: `/microgrids/${microgrid.id}/setup/tenants/${tenant.id}` } as const;
     const tierCells = Object.fromEntries(
       tiers.flatMap((_, n) => {
         const part = bill.tier_breakdown?.[n];
@@ -314,7 +318,7 @@ export function buildPeriodReviewModel(i: PeriodReviewInput): LoadedModel<"colle
     return [
       {
         id: bill.id,
-        entity: { kind: "lineItem", id: bill.id, label: tenant.display_name },
+        entity: { kind: "lineItem", id: bill.id, label },
         related: [tenantRef],
         cells: {
           tenant: fmt.ref(tenantRef),

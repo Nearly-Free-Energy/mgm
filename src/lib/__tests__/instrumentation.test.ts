@@ -1,11 +1,12 @@
 /**
  * Server-start validation (#46): register() warns about names retired after
  * v0.0.2 (#79), validates MGM_APP_URL, MGM_GUI, MGM_METERING_FIXTURES,
- * MGM_CLIENT_TOKENS and the Supabase runtime configuration on the Node.js
+ * MGM_ANTHROPIC_API_KEY, MGM_CLIENT_TOKENS and the Supabase runtime configuration on the Node.js
  * runtime, and does nothing
  * during `next build` or on the Edge runtime.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ASSISTED_RUN_DESTINATION } from "@/lib/operations/surface/assist-notice";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -27,6 +28,7 @@ function stubValid() {
   vi.stubEnv("MGM_APP_URL", "https://mgm.example.org");
   vi.stubEnv("MGM_GUI", "");
   vi.stubEnv("MGM_METERING_FIXTURES", "");
+  vi.stubEnv("MGM_ANTHROPIC_API_KEY", "");
   vi.stubEnv("MGM_CLIENT_TOKENS", "");
   for (const name of [
     "NEXT_PUBLIC_SUPABASE_URL",
@@ -101,6 +103,35 @@ describe("instrumentation register()", () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toMatch(/MGM_METERING_FIXTURES is on/);
     warn.mockRestore();
+  });
+
+  it("logs an unusable MGM_ANTHROPIC_API_KEY naming the variable, never the value, and does not throw", async () => {
+    stubValid();
+    vi.stubEnv("MGM_ANTHROPIC_API_KEY", "sk-synthetic not a key");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect((await loadRegister())()).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalledTimes(1);
+    const logged = String(error.mock.calls[0][0]);
+    expect(logged).toContain("MGM_ANTHROPIC_API_KEY is not a usable key");
+    expect(logged).not.toContain("sk-synthetic");
+    error.mockRestore();
+  });
+
+  it("notes once that a usable MGM_ANTHROPIC_API_KEY is set, naming the host and never the value", async () => {
+    stubValid();
+    vi.stubEnv("MGM_ANTHROPIC_API_KEY", "sk-synthetic-usable-key");
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect((await loadRegister())()).resolves.toBeUndefined();
+    expect(info).toHaveBeenCalledTimes(1);
+    const logged = String(info.mock.calls[0][0]);
+    expect(logged).toContain("api.anthropic.com");
+    // The line follows the step's destination: while nothing is sent it says no call is made yet.
+    expect(logged).toContain(ASSISTED_RUN_DESTINATION === "none" ? "No call is made yet" : "when a person confirms a run");
+    expect(logged).not.toContain("sk-synthetic");
+    expect(error).not.toHaveBeenCalled();
+    info.mockRestore();
+    error.mockRestore();
   });
 
   it("logs an MGM_CLIENT_TOKENS that is neither on nor off, naming the variable and not the value, and does not throw", async () => {

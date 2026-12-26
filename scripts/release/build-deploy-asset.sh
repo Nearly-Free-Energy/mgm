@@ -36,8 +36,9 @@ readonly EXIT_PACKAGE=5
 # The Vercel CLI that builds the asset is locked with its whole dependency
 # tree in vercel-cli/ beside this script: package.json pins `vercel` exactly
 # and package-lock.json pins every package it depends on by integrity hash.
-# `vercel build` loads the framework builder (@vercel/next) from that tree; the
-# build info and the release notes record both versions. Change it
+# `vercel build` runs Vercel's compiled program for this host, which carries its
+# own copy of the framework builder (@vercel/next); the build info and the
+# release notes record both versions. Change the pin
 # deliberately (docs/releasing.md, "Maintaining the release path").
 #
 # VERSION_RE is a release version. The same pattern is in cli_archive.py

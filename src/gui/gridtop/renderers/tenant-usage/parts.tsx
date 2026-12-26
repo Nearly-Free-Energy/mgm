@@ -149,7 +149,7 @@ function ProblemBand({ problem, kit }: { problem: Problem; kit: GuiKit }) {
   );
 }
 
-function StepLink({ step, glyph, kit }: { step: Step | null; glyph: string; kit: GuiKit }) {
+function StepLink({ step, glyph, labelled, kit }: { step: Step | null; glyph: string; labelled: boolean; kit: GuiKit }) {
   if (!step) {
     return (
       <span aria-hidden="true" className={cls(STEP, "gt:pointer-events-none gt:opacity-40")}>
@@ -157,10 +157,21 @@ function StepLink({ step, glyph, kit }: { step: Step | null; glyph: string; kit:
       </span>
     );
   }
+  const glyphSpan = <span aria-hidden="true">{glyph}</span>;
+  const label = <span className={labelled ? "gt:whitespace-nowrap" : "gt:sr-only"}>{step.label}</span>;
   return (
-    <kit.Link href={step.href} className={STEP}>
-      <span aria-hidden="true">{glyph}</span>
-      <span className="gt:sr-only">{step.label}</span>
+    <kit.Link href={step.href} className={cls(STEP, labelled && "gt:gap-1")}>
+      {glyph === "→" && labelled ? (
+        <>
+          {label}
+          {glyphSpan}
+        </>
+      ) : (
+        <>
+          {glyphSpan}
+          {label}
+        </>
+      )}
     </kit.Link>
   );
 }
@@ -172,19 +183,33 @@ function StepLink({ step, glyph, kit }: { step: Step | null; glyph: string; kit:
  * 250 px at 18 px) wraps to two lines; if the steps or the gap widen,
  * revisit. The heading takes the rest of the row and keeps the arrows at
  * its two ends.
+ *
+ * `inBar`: on the view's own page the window bar already shows the period
+ * as the model's title, at every width (the compact bar below 600 px too,
+ * ../../shell/window-bar.tsx), so the heading is kept for screen readers
+ * only and each step names its period beside its arrow instead (#238). A
+ * step label such as "October 2026" or "31 Oct 2026" is about 100 px at
+ * 13 px, so two fit the 328 px row; if the labels grow, revisit.
  */
-export function Steps(props: { label: string; heading: string; previous: Step | null; next: Step | null; kit: GuiKit }) {
-  const { label, heading, previous, next, kit } = props;
+export function Steps(props: { label: string; heading: string; previous: Step | null; next: Step | null; inBar?: boolean; kit: GuiKit }) {
+  const { label, heading, previous, next, inBar = false, kit } = props;
   return (
-    <nav aria-label={label} className="gt:flex gt:items-center gt:gap-2">
-      <StepLink step={previous} glyph="←" kit={kit} />
-      <h2 className="gt:min-w-0 gt:flex-1 gt:text-center gt:break-words gt:text-title gt:font-semibold gt:text-foreground">{heading}</h2>
-      <StepLink step={next} glyph="→" kit={kit} />
+    <nav aria-label={label} className={cls("gt:flex gt:items-center gt:gap-2", inBar && "gt:justify-between")}>
+      <StepLink step={previous} glyph="←" labelled={inBar} kit={kit} />
+      <h2
+        className={cls(
+          "gt:min-w-0 gt:flex-1 gt:text-center gt:break-words gt:text-title gt:font-semibold gt:text-foreground",
+          inBar && "gt:sr-only",
+        )}
+      >
+        {heading}
+      </h2>
+      <StepLink step={next} glyph="→" labelled={inBar} kit={kit} />
     </nav>
   );
 }
 
-/** The period's total above its figures: the server's text, its mark and its note. */
+/** The period's total, once, after its figures: the server's text, its mark and its note. */
 export function TotalLine({ totals }: { totals: Record<string, Value> }) {
   const usage = totals.usage;
   if (!usage) return null;

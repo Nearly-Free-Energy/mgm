@@ -4,7 +4,7 @@ import "server-only";
  * The signals of the `metering.edge-status` watcher (./edge-status-signals.ts):
  * one per microgrid with a gateway (an OpenEMS edge) offline, and one per
  * microgrid with a meter on an online gateway that has sent no reading for
- * half an hour (METER_QUIET_AFTER_MS), each leading to its Edges & Devices
+ * half an hour (METER_QUIET_AFTER_MS), each leading to its Edges & devices
  * page, which lists its edges and their devices; and one per microgrid whose
  * gateways' status, or whose meters, could not be read, leading to its
  * OpenEMS Backend page, where the connection is tested and fixed.

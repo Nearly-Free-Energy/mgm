@@ -272,19 +272,33 @@ export class TenantAppCapability implements TenantAppCapabilityContract {
       figures = figuresOf(outcome);
     }
 
-    return {
-      ok: true,
-      data: computeUsageMonth({
-        tenant: { id: unit.tenantId, displayName: unit.displayName, unitLabel: unit.unitLabel },
-        timezone,
-        month,
-        today,
-        nowMs,
-        assignments: links,
-        figures,
-        shared,
-      }),
-    };
+    const usage = computeUsageMonth({
+      tenant: { id: unit.tenantId, displayName: unit.displayName, unitLabel: unit.unitLabel },
+      timezone,
+      month,
+      today,
+      nowMs,
+      assignments: links,
+      figures,
+      shared,
+    });
+    const billed = month < today.slice(0, 7) ? await this.billedMonth(month, timezone) : null;
+    return { ok: true, data: billed ? { ...usage, billed } : usage };
+  }
+
+  /**
+   * The unit's billed kWh for a past month (#239), or null. Only a bill for
+   * a period in the unit's own zone counts, so the billed days are the days
+   * the calendar shows. A failed read is not a failure of the month: it
+   * shows the summed days, as for a month not billed.
+   */
+  private async billedMonth(month: string, timezone: string): Promise<{ kwh: number } | null> {
+    try {
+      const bill = await this.repo.billedMonth(this.scope.unit.tenantId, `${month}-01`);
+      return bill && bill.timezone === timezone ? { kwh: bill.kwh } : null;
+    } catch {
+      return null;
+    }
   }
 
   /**

@@ -143,7 +143,7 @@ beforeEach(() => {
     tenants: {
       data: [
         { id: T1, display_name: "Akello", tenant_devices: [link()] },
-        { id: T2, display_name: "Byaruhanga", tenant_devices: [] },
+        { id: T2, display_name: "Byaruhanga", unit_label: "Unit 2", tenant_devices: [] },
         { id: T3, display_name: "Kato", tenant_devices: [link({ component: null })] },
       ],
       error: null,
@@ -205,7 +205,8 @@ describe("loadPeriodReview", () => {
       "Standard kWh",
       "Standard (UGX)",
     ]);
-    expect(out.model.body.rows.map((r) => r.cells.tenant.text)).toEqual(["Akello", "Byaruhanga"]);
+    // The unit label beside the name (#238).
+    expect(out.model.body.rows.map((r) => r.cells.tenant.text)).toEqual(["Akello", "Byaruhanga · Unit 2"]);
     expect(out.model.body.rows[0].cells.begin).toMatchObject({ v: 100.5 });
     expect(out.model.body.totals?.total).toMatchObject({ v: 25000 });
     // The prefill holds a number, so it parses against RegenerateBillBody.

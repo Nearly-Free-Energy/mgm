@@ -20,6 +20,7 @@ import {
   deleteTenantOperation,
   updateTenantOperation,
 } from "./operations/tenants";
+import { lookupOrganization, lookupUnavailable } from "./operations/shared";
 import {
   communityFailure,
   type CommunityManagementCapabilityContract,
@@ -142,31 +143,39 @@ export class CommunityManagementCapability
       return mismatch;
     }
 
+    // A lookup that failed is a 503 a retry may clear, never the person's
+    // 403 (#366): see lookupOrganization.
     if ("communityId" in hierarchyScope && hierarchyScope.communityId) {
-      const orgId = await this.repo.getCommunityOrganizationId(
-        hierarchyScope.communityId
+      const { communityId } = hierarchyScope;
+      const lookup = await lookupOrganization("community", () =>
+        this.repo.getCommunityOrganizationId(communityId)
       );
-      if (!orgId || orgId !== this.scope.organizationId) return mismatch;
+      if (!lookup.ok) return lookup;
+      if (!lookup.value || lookup.value !== this.scope.organizationId) return mismatch;
     }
 
     if ("microgridId" in hierarchyScope && hierarchyScope.microgridId) {
-      const resolved = await this.repo.getMicrogridOrganization(
-        hierarchyScope.microgridId
+      const { microgridId } = hierarchyScope;
+      const lookup = await lookupOrganization("microgrid", () =>
+        this.repo.getMicrogridOrganization(microgridId)
       );
-      if (!resolved || resolved.orgId !== this.scope.organizationId) {
+      if (!lookup.ok) return lookup;
+      if (!lookup.value || lookup.value.orgId !== this.scope.organizationId) {
         return mismatch;
       }
     }
 
     if ("tenantId" in hierarchyScope && hierarchyScope.tenantId) {
-      const { data: tenant } = await this.repo.findTenant(
+      const { data: tenant, error: tenantError } = await this.repo.findTenant(
         hierarchyScope.tenantId
       );
+      if (tenantError) return lookupUnavailable("tenant");
       if (!tenant) return mismatch;
-      const resolved = await this.repo.getMicrogridOrganization(
-        tenant.microgrid_id
+      const lookup = await lookupOrganization("microgrid", () =>
+        this.repo.getMicrogridOrganization(tenant.microgrid_id)
       );
-      if (!resolved || resolved.orgId !== this.scope.organizationId) {
+      if (!lookup.ok) return lookup;
+      if (!lookup.value || lookup.value.orgId !== this.scope.organizationId) {
         return mismatch;
       }
     }

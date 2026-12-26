@@ -134,7 +134,9 @@ export type Database = {
           entered_by_user_id: string | null
           id: string
           invoice_number: string | null
+          issue_date: string | null
           manual_reason: string | null
+          net_amount: number | null
           paid_at: string | null
           paid_by_user_id: string | null
           payment_failed_at: string | null
@@ -144,8 +146,11 @@ export type Database = {
           pesapal_order_id: string | null
           pesapal_redirect_url: string | null
           reading_source: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          tax_amount: number | null
+          tax_rate: number | null
           tenant_id: string
           tier_breakdown: NonNullable<Json>
           total_amount: number
@@ -162,7 +167,9 @@ export type Database = {
           entered_by_user_id?: string | null
           id?: string
           invoice_number?: string | null
+          issue_date?: string | null
           manual_reason?: string | null
+          net_amount?: number | null
           paid_at?: string | null
           paid_by_user_id?: string | null
           payment_failed_at?: string | null
@@ -172,8 +179,11 @@ export type Database = {
           pesapal_order_id?: string | null
           pesapal_redirect_url?: string | null
           reading_source?: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount?: number | null
           short_slug?: string | null
           start_kwh?: number | null
+          tax_amount?: number | null
+          tax_rate?: number | null
           tenant_id: string
           tier_breakdown?: NonNullable<Json>
           total_amount?: number
@@ -189,7 +199,9 @@ export type Database = {
           entered_by_user_id?: string | null
           id?: string
           invoice_number?: string | null
+          issue_date?: string | null
           manual_reason?: string | null
+          net_amount?: number | null
           paid_at?: string | null
           paid_by_user_id?: string | null
           payment_failed_at?: string | null
@@ -199,8 +211,11 @@ export type Database = {
           pesapal_order_id?: string | null
           pesapal_redirect_url?: string | null
           reading_source?: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount?: number | null
           short_slug?: string | null
           start_kwh?: number | null
+          tax_amount?: number | null
+          tax_rate?: number | null
           tenant_id?: string
           tier_breakdown?: NonNullable<Json>
           total_amount?: number
@@ -287,6 +302,360 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "rate_schedules"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      check_lines: {
+        Row: {
+          id: string
+          look_for: string
+          org_id: string
+          position: number
+          reading_max: number | null
+          reading_min: number | null
+          reading_unit: string | null
+          ref: string
+          section: string
+          title: string
+          version_id: string
+          what: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          look_for: string
+          org_id: string
+          position: number
+          reading_max?: number | null
+          reading_min?: number | null
+          reading_unit?: string | null
+          ref: string
+          section: string
+          title: string
+          version_id: string
+          what: string
+        }
+        Update: {
+          id?: string
+          look_for?: string
+          org_id?: string
+          position?: number
+          reading_max?: number | null
+          reading_min?: number | null
+          reading_unit?: string | null
+          ref?: string
+          section?: string
+          title?: string
+          version_id?: string
+          what?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_lines_version"
+            columns: ["version_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "check_list_versions"
+            referencedColumns: ["id", "org_id"]
+          },
+        ]
+      }
+      check_list_versions: {
+        Row: {
+          check_list_id: string
+          frozen_at: string | null
+          id: string
+          imported_at: string
+          imported_by: string | null
+          line_count: number
+          org_id: string
+          version: string
+        }
+        ComputedFields: never
+        Insert: {
+          check_list_id: string
+          frozen_at?: string | null
+          id?: string
+          imported_at?: string
+          imported_by?: string | null
+          line_count: number
+          org_id: string
+          version: string
+        }
+        Update: {
+          check_list_id?: string
+          frozen_at?: string | null
+          id?: string
+          imported_at?: string
+          imported_by?: string | null
+          line_count?: number
+          org_id?: string
+          version?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_list_versions_list"
+            columns: ["check_list_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "check_lists"
+            referencedColumns: ["id", "org_id"]
+          },
+        ]
+      }
+      check_lists: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          name: string
+          org_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          name: string
+          org_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          name?: string
+          org_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_lists_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      check_photos: {
+        Row: {
+          added_at: string
+          added_by: string | null
+          bytes: number
+          content_type: string
+          height: number | null
+          id: string
+          org_id: string
+          result_id: string
+          storage_path: string
+          taken_at: string | null
+          width: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          added_at?: string
+          added_by?: string | null
+          bytes: number
+          content_type: string
+          height?: number | null
+          id: string
+          org_id: string
+          result_id: string
+          storage_path: string
+          taken_at?: string | null
+          width?: number | null
+        }
+        Update: {
+          added_at?: string
+          added_by?: string | null
+          bytes?: number
+          content_type?: string
+          height?: number | null
+          id?: string
+          org_id?: string
+          result_id?: string
+          storage_path?: string
+          taken_at?: string | null
+          width?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_photos_result"
+            columns: ["result_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "check_results"
+            referencedColumns: ["id", "org_id"]
+          },
+        ]
+      }
+      check_result_changes: {
+        Row: {
+          changed_at: string
+          changed_by: string | null
+          id: string
+          new_comment: string | null
+          new_reading_value: number | null
+          new_status: string
+          old_comment: string | null
+          old_reading_value: number | null
+          old_status: string
+          org_id: string
+          result_id: string
+          revision: number
+        }
+        ComputedFields: never
+        Insert: {
+          changed_at?: string
+          changed_by?: string | null
+          id?: string
+          new_comment?: string | null
+          new_reading_value?: number | null
+          new_status: string
+          old_comment?: string | null
+          old_reading_value?: number | null
+          old_status: string
+          org_id: string
+          result_id: string
+          revision: number
+        }
+        Update: {
+          changed_at?: string
+          changed_by?: string | null
+          id?: string
+          new_comment?: string | null
+          new_reading_value?: number | null
+          new_status?: string
+          old_comment?: string | null
+          old_reading_value?: number | null
+          old_status?: string
+          org_id?: string
+          result_id?: string
+          revision?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_result_changes_result"
+            columns: ["result_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "check_results"
+            referencedColumns: ["id", "org_id"]
+          },
+        ]
+      }
+      check_results: {
+        Row: {
+          comment: string | null
+          id: string
+          line_id: string
+          org_id: string
+          reading_unit: string | null
+          reading_value: number | null
+          recorded_at: string | null
+          recorded_by: string | null
+          revision: number
+          run_id: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          comment?: string | null
+          id?: string
+          line_id: string
+          org_id: string
+          reading_unit?: string | null
+          reading_value?: number | null
+          recorded_at?: string | null
+          recorded_by?: string | null
+          revision?: number
+          run_id: string
+          status?: string
+        }
+        Update: {
+          comment?: string | null
+          id?: string
+          line_id?: string
+          org_id?: string
+          reading_unit?: string | null
+          reading_value?: number | null
+          recorded_at?: string | null
+          recorded_by?: string | null
+          revision?: number
+          run_id?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_results_line_id_fkey"
+            columns: ["line_id"]
+            isOneToOne: false
+            referencedRelation: "check_lines"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "check_results_run"
+            columns: ["run_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "check_runs"
+            referencedColumns: ["id", "org_id"]
+          },
+        ]
+      }
+      check_runs: {
+        Row: {
+          id: string
+          microgrid_id: string
+          org_id: string
+          started_at: string
+          started_by: string | null
+          status: string
+          submitted_at: string | null
+          submitted_by: string | null
+          title: string | null
+          version_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          microgrid_id: string
+          org_id: string
+          started_at?: string
+          started_by?: string | null
+          status?: string
+          submitted_at?: string | null
+          submitted_by?: string | null
+          title?: string | null
+          version_id: string
+        }
+        Update: {
+          id?: string
+          microgrid_id?: string
+          org_id?: string
+          started_at?: string
+          started_by?: string | null
+          status?: string
+          submitted_at?: string | null
+          submitted_by?: string | null
+          title?: string | null
+          version_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_runs_microgrid_id_fkey"
+            columns: ["microgrid_id"]
+            isOneToOne: false
+            referencedRelation: "microgrids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "check_runs_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "check_runs_version"
+            columns: ["version_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "check_list_versions"
+            referencedColumns: ["id", "org_id"]
           },
         ]
       }
@@ -484,6 +853,374 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "microgrids"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      erpnext_connection_secrets: {
+        Row: {
+          org_id: string
+          secret_encrypted: string
+        }
+        ComputedFields: never
+        Insert: {
+          org_id: string
+          secret_encrypted: string
+        }
+        Update: {
+          org_id?: string
+          secret_encrypted?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_connection_secrets_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: true
+            referencedRelation: "erpnext_connections"
+            referencedColumns: ["org_id"]
+          },
+        ]
+      }
+      erpnext_connections: {
+        Row: {
+          api_key: string
+          base_url: string
+          company: string
+          created_at: string
+          customers_mode: string
+          cutover_date: string | null
+          invoices_mode: string
+          org_id: string
+          updated_at: string
+          updated_by: string | null
+          verified_at: string | null
+          verified_version: number | null
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          api_key: string
+          base_url: string
+          company: string
+          created_at?: string
+          customers_mode?: string
+          cutover_date?: string | null
+          invoices_mode?: string
+          org_id: string
+          updated_at?: string
+          updated_by?: string | null
+          verified_at?: string | null
+          verified_version?: number | null
+          version?: number
+        }
+        Update: {
+          api_key?: string
+          base_url?: string
+          company?: string
+          created_at?: string
+          customers_mode?: string
+          cutover_date?: string | null
+          invoices_mode?: string
+          org_id?: string
+          updated_at?: string
+          updated_by?: string | null
+          verified_at?: string | null
+          verified_version?: number | null
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_connections_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: true
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      erpnext_mapping_cost_centers: {
+        Row: {
+          cost_center: string
+          microgrid_id: string
+          org_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          cost_center: string
+          microgrid_id: string
+          org_id: string
+        }
+        Update: {
+          cost_center?: string
+          microgrid_id?: string
+          org_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_mapping_cost_centers_microgrid_id_fkey"
+            columns: ["microgrid_id"]
+            isOneToOne: false
+            referencedRelation: "microgrids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "erpnext_mapping_cost_centers_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "erpnext_mappings"
+            referencedColumns: ["org_id"]
+          },
+        ]
+      }
+      erpnext_mapping_history: {
+        Row: {
+          changed_at: string
+          changed_by: string | null
+          id: string
+          org_id: string
+          reason: string
+          snapshot: NonNullable<Json>
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          changed_at?: string
+          changed_by?: string | null
+          id?: string
+          org_id: string
+          reason: string
+          snapshot: NonNullable<Json>
+          version: number
+        }
+        Update: {
+          changed_at?: string
+          changed_by?: string | null
+          id?: string
+          org_id?: string
+          reason?: string
+          snapshot?: NonNullable<Json>
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_mapping_history_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      erpnext_mapping_tier_items: {
+        Row: {
+          item: string
+          org_id: string
+          tier: number
+        }
+        ComputedFields: never
+        Insert: {
+          item: string
+          org_id: string
+          tier: number
+        }
+        Update: {
+          item?: string
+          org_id?: string
+          tier?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_mapping_tier_items_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "erpnext_mappings"
+            referencedColumns: ["org_id"]
+          },
+        ]
+      }
+      erpnext_mappings: {
+        Row: {
+          created_at: string
+          customer_contact: boolean
+          customer_group: string | null
+          energy_item: string
+          income_account: string
+          line_shape: string
+          org_id: string
+          receivable_account: string
+          service_charge_item: string | null
+          tax_account: string | null
+          territory: string | null
+          updated_at: string
+          updated_by: string | null
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          customer_contact?: boolean
+          customer_group?: string | null
+          energy_item: string
+          income_account: string
+          line_shape: string
+          org_id: string
+          receivable_account: string
+          service_charge_item?: string | null
+          tax_account?: string | null
+          territory?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          version?: number
+        }
+        Update: {
+          created_at?: string
+          customer_contact?: boolean
+          customer_group?: string | null
+          energy_item?: string
+          income_account?: string
+          line_shape?: string
+          org_id?: string
+          receivable_account?: string
+          service_charge_item?: string | null
+          tax_account?: string | null
+          territory?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_mappings_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: true
+            referencedRelation: "erpnext_connections"
+            referencedColumns: ["org_id"]
+          },
+        ]
+      }
+      erpnext_postings: {
+        Row: {
+          attempt_count: number
+          connection_version: number | null
+          create_base_url: string | null
+          create_company: string | null
+          created_at: string
+          customer_posting_id: string | null
+          id: string
+          kind: string
+          last_error_code: string | null
+          lease_expires_at: string | null
+          mapping_version: number | null
+          next_retry_at: string | null
+          org_id: string
+          posted_at: string | null
+          posted_total: number | null
+          remote_doctype: string | null
+          remote_name: string | null
+          retried_at: string | null
+          retried_by: string | null
+          run_id: string | null
+          source_id: string
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          attempt_count?: number
+          connection_version?: number | null
+          create_base_url?: string | null
+          create_company?: string | null
+          created_at?: string
+          customer_posting_id?: string | null
+          id?: string
+          kind: string
+          last_error_code?: string | null
+          lease_expires_at?: string | null
+          mapping_version?: number | null
+          next_retry_at?: string | null
+          org_id: string
+          posted_at?: string | null
+          posted_total?: number | null
+          remote_doctype?: string | null
+          remote_name?: string | null
+          retried_at?: string | null
+          retried_by?: string | null
+          run_id?: string | null
+          source_id: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          attempt_count?: number
+          connection_version?: number | null
+          create_base_url?: string | null
+          create_company?: string | null
+          created_at?: string
+          customer_posting_id?: string | null
+          id?: string
+          kind?: string
+          last_error_code?: string | null
+          lease_expires_at?: string | null
+          mapping_version?: number | null
+          next_retry_at?: string | null
+          org_id?: string
+          posted_at?: string | null
+          posted_total?: number | null
+          remote_doctype?: string | null
+          remote_name?: string | null
+          retried_at?: string | null
+          retried_by?: string | null
+          run_id?: string | null
+          source_id?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_postings_customer_posting_id_fkey"
+            columns: ["customer_posting_id"]
+            isOneToOne: false
+            referencedRelation: "erpnext_postings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "erpnext_postings_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      erpnext_sync_state: {
+        Row: {
+          last_attempt_at: string
+          last_code: string | null
+          last_ok_at: string | null
+          org_id: string
+          scan_after_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          last_attempt_at: string
+          last_code?: string | null
+          last_ok_at?: string | null
+          org_id: string
+          scan_after_id?: string | null
+        }
+        Update: {
+          last_attempt_at?: string
+          last_code?: string | null
+          last_ok_at?: string | null
+          org_id?: string
+          scan_after_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_sync_state_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: true
+            referencedRelation: "erpnext_connections"
+            referencedColumns: ["org_id"]
           },
         ]
       }
@@ -729,6 +1466,144 @@ export type Database = {
           },
         ]
       }
+      mgm_worker_events: {
+        Row: {
+          action: string
+          actor_user_id: string | null
+          at: string
+          id: string
+          paused_until: string | null
+          worker_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          actor_user_id?: string | null
+          at?: string
+          id?: string
+          paused_until?: string | null
+          worker_id: string
+        }
+        Update: {
+          action?: string
+          actor_user_id?: string | null
+          at?: string
+          id?: string
+          paused_until?: string | null
+          worker_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mgm_worker_events_worker_id_fkey"
+            columns: ["worker_id"]
+            isOneToOne: false
+            referencedRelation: "mgm_workers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      mgm_worker_runs: {
+        Row: {
+          counts: Json | null
+          ended_at: string | null
+          error_code: string | null
+          id: string
+          lease_expires_at: string | null
+          outcome: string | null
+          started_at: string
+          worker_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          counts?: Json | null
+          ended_at?: string | null
+          error_code?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          outcome?: string | null
+          started_at?: string
+          worker_id: string
+        }
+        Update: {
+          counts?: Json | null
+          ended_at?: string | null
+          error_code?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          outcome?: string | null
+          started_at?: string
+          worker_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mgm_worker_runs_worker_id_fkey"
+            columns: ["worker_id"]
+            isOneToOne: false
+            referencedRelation: "mgm_workers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      mgm_workers: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          cron_settled_runid: number
+          ended_at: string | null
+          ended_by: string | null
+          failures_in_a_row: number
+          id: string
+          job: string
+          label: string
+          org_id: string | null
+          paused_at: string | null
+          paused_by: string | null
+          paused_until: string | null
+          scope_type: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          cron_settled_runid?: number
+          ended_at?: string | null
+          ended_by?: string | null
+          failures_in_a_row?: number
+          id?: string
+          job: string
+          label: string
+          org_id?: string | null
+          paused_at?: string | null
+          paused_by?: string | null
+          paused_until?: string | null
+          scope_type: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          cron_settled_runid?: number
+          ended_at?: string | null
+          ended_by?: string | null
+          failures_in_a_row?: number
+          id?: string
+          job?: string
+          label?: string
+          org_id?: string | null
+          paused_at?: string | null
+          paused_by?: string | null
+          paused_until?: string | null
+          scope_type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mgm_workers_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       microgrid_savings_settings: {
         Row: {
           arbitrage_from: string | null
@@ -872,6 +1747,420 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      monitoring_detector_state: {
+        Row: {
+          detector: string
+          id: string
+          last_attempt_at: string
+          last_evaluated_at: string
+          last_reading_at: string | null
+          last_usable_at: string | null
+          microgrid_id: string
+          open_depth: number | null
+          open_opened_at: string | null
+          open_severity: string | null
+          open_since: string | null
+          resolved_at: string | null
+          run_count: number | null
+          run_depth: number | null
+          run_since: string | null
+          run_toward: string | null
+          subject_device_id: string | null
+          subject_edge_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          detector: string
+          id?: string
+          last_attempt_at: string
+          last_evaluated_at: string
+          last_reading_at?: string | null
+          last_usable_at?: string | null
+          microgrid_id: string
+          open_depth?: number | null
+          open_opened_at?: string | null
+          open_severity?: string | null
+          open_since?: string | null
+          resolved_at?: string | null
+          run_count?: number | null
+          run_depth?: number | null
+          run_since?: string | null
+          run_toward?: string | null
+          subject_device_id?: string | null
+          subject_edge_id?: string | null
+        }
+        Update: {
+          detector?: string
+          id?: string
+          last_attempt_at?: string
+          last_evaluated_at?: string
+          last_reading_at?: string | null
+          last_usable_at?: string | null
+          microgrid_id?: string
+          open_depth?: number | null
+          open_opened_at?: string | null
+          open_severity?: string | null
+          open_since?: string | null
+          resolved_at?: string | null
+          run_count?: number | null
+          run_depth?: number | null
+          run_since?: string | null
+          run_toward?: string | null
+          subject_device_id?: string | null
+          subject_edge_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "monitoring_detector_state_microgrid_id_fkey"
+            columns: ["microgrid_id"]
+            isOneToOne: false
+            referencedRelation: "microgrids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_detector_state_subject_device_id_fkey"
+            columns: ["subject_device_id"]
+            isOneToOne: false
+            referencedRelation: "devices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_detector_state_subject_device_id_fkey"
+            columns: ["subject_device_id"]
+            isOneToOne: false
+            referencedRelation: "microgrid_shared_devices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_detector_state_subject_edge_id_fkey"
+            columns: ["subject_edge_id"]
+            isOneToOne: false
+            referencedRelation: "edges"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      monitoring_incidents: {
+        Row: {
+          detector: string
+          escalated_at: string | null
+          facts: NonNullable<Json>
+          id: string
+          microgrid_id: string
+          opened_at: string
+          org_id: string
+          resolution: string | null
+          resolved_at: string | null
+          severity: string
+          started_at: string
+          subject_device_id: string | null
+          subject_edge_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          detector: string
+          escalated_at?: string | null
+          facts: NonNullable<Json>
+          id?: string
+          microgrid_id: string
+          opened_at: string
+          org_id: string
+          resolution?: string | null
+          resolved_at?: string | null
+          severity: string
+          started_at: string
+          subject_device_id?: string | null
+          subject_edge_id?: string | null
+        }
+        Update: {
+          detector?: string
+          escalated_at?: string | null
+          facts?: NonNullable<Json>
+          id?: string
+          microgrid_id?: string
+          opened_at?: string
+          org_id?: string
+          resolution?: string | null
+          resolved_at?: string | null
+          severity?: string
+          started_at?: string
+          subject_device_id?: string | null
+          subject_edge_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "monitoring_incidents_microgrid_id_fkey"
+            columns: ["microgrid_id"]
+            isOneToOne: false
+            referencedRelation: "microgrids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_incidents_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_incidents_subject_device_id_fkey"
+            columns: ["subject_device_id"]
+            isOneToOne: false
+            referencedRelation: "devices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_incidents_subject_device_id_fkey"
+            columns: ["subject_device_id"]
+            isOneToOne: false
+            referencedRelation: "microgrid_shared_devices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_incidents_subject_edge_id_fkey"
+            columns: ["subject_edge_id"]
+            isOneToOne: false
+            referencedRelation: "edges"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      monitoring_microgrid_attempts: {
+        Row: {
+          last_attempt_at: string
+          microgrid_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          last_attempt_at: string
+          microgrid_id: string
+        }
+        Update: {
+          last_attempt_at?: string
+          microgrid_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "monitoring_microgrid_attempts_microgrid_id_fkey"
+            columns: ["microgrid_id"]
+            isOneToOne: true
+            referencedRelation: "microgrids"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      monitoring_rules: {
+        Row: {
+          created_at: string
+          detector: string
+          enabled: boolean
+          id: string
+          microgrid_id: string
+          params: NonNullable<Json>
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          detector: string
+          enabled: boolean
+          id?: string
+          microgrid_id: string
+          params: NonNullable<Json>
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          detector?: string
+          enabled?: boolean
+          id?: string
+          microgrid_id?: string
+          params?: NonNullable<Json>
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "monitoring_rules_microgrid_id_fkey"
+            columns: ["microgrid_id"]
+            isOneToOne: false
+            referencedRelation: "microgrids"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notifying_deliveries: {
+        Row: {
+          attempt_count: number
+          channel: string
+          created_at: string
+          id: string
+          last_error_code: string | null
+          lease_expires_at: string | null
+          next_retry_at: string
+          notice_id: string
+          org_id: string
+          settled_at: string | null
+          status: string
+          subscription_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          attempt_count?: number
+          channel: string
+          created_at?: string
+          id?: string
+          last_error_code?: string | null
+          lease_expires_at?: string | null
+          next_retry_at?: string
+          notice_id: string
+          org_id: string
+          settled_at?: string | null
+          status?: string
+          subscription_id?: string | null
+        }
+        Update: {
+          attempt_count?: number
+          channel?: string
+          created_at?: string
+          id?: string
+          last_error_code?: string | null
+          lease_expires_at?: string | null
+          next_retry_at?: string
+          notice_id?: string
+          org_id?: string
+          settled_at?: string | null
+          status?: string
+          subscription_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notifying_deliveries_notice_fk"
+            columns: ["notice_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "notifying_notices"
+            referencedColumns: ["id", "org_id"]
+          },
+          {
+            foreignKeyName: "notifying_deliveries_subscription_fk"
+            columns: ["subscription_id", "org_id", "channel"]
+            isOneToOne: false
+            referencedRelation: "notifying_subscriptions"
+            referencedColumns: ["id", "org_id", "channel"]
+          },
+        ]
+      }
+      notifying_notices: {
+        Row: {
+          created_at: string
+          dedupe_key: string
+          event: string
+          facts: NonNullable<Json>
+          id: string
+          labels: NonNullable<Json>
+          org_id: string
+          severity: string
+          source_id: string
+          topic: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          dedupe_key: string
+          event: string
+          facts: NonNullable<Json>
+          id?: string
+          labels: NonNullable<Json>
+          org_id: string
+          severity: string
+          source_id: string
+          topic: string
+        }
+        Update: {
+          created_at?: string
+          dedupe_key?: string
+          event?: string
+          facts?: NonNullable<Json>
+          id?: string
+          labels?: NonNullable<Json>
+          org_id?: string
+          severity?: string
+          source_id?: string
+          topic?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notifying_notices_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notifying_subscriptions: {
+        Row: {
+          channel: string
+          created_at: string
+          id: string
+          minimum_severity: string
+          org_id: string
+          topic: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          channel: string
+          created_at?: string
+          id?: string
+          minimum_severity: string
+          org_id: string
+          topic: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          channel?: string
+          created_at?: string
+          id?: string
+          minimum_severity?: string
+          org_id?: string
+          topic?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notifying_subscriptions_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notifying_test_sends: {
+        Row: {
+          day: string
+          sends: number
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          day: string
+          sends: number
+          user_id: string
+        }
+        Update: {
+          day?: string
+          sends?: number
+          user_id?: string
+        }
+        Relationships: []
       }
       operation_agent_runs: {
         Row: {
@@ -1693,6 +2982,33 @@ export type Database = {
         }
         Relationships: []
       }
+      tenant_access_notices: {
+        Row: {
+          created_at: string
+          id: number
+          org_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: never
+          org_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: never
+          org_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tenant_access_notices_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tenant_devices: {
         Row: {
           created_at: string
@@ -1765,6 +3081,7 @@ export type Database = {
           microgrid_id: string
           primary_email: string | null
           primary_phone: string
+          tax_id: string | null
           unit_label: string | null
         }
         ComputedFields: never
@@ -1786,6 +3103,7 @@ export type Database = {
           microgrid_id: string
           primary_email?: string | null
           primary_phone: string
+          tax_id?: string | null
           unit_label?: string | null
         }
         Update: {
@@ -1806,6 +3124,7 @@ export type Database = {
           microgrid_id?: string
           primary_email?: string | null
           primary_phone?: string
+          tax_id?: string | null
           unit_label?: string | null
         }
         Relationships: [
@@ -1968,7 +3287,9 @@ export type Database = {
           entered_by_user_id: string | null
           id: string
           invoice_number: string | null
+          issue_date: string | null
           manual_reason: string | null
+          net_amount: number | null
           paid_at: string | null
           paid_by_user_id: string | null
           payment_failed_at: string | null
@@ -1978,8 +3299,11 @@ export type Database = {
           pesapal_order_id: string | null
           pesapal_redirect_url: string | null
           reading_source: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          tax_amount: number | null
+          tax_rate: number | null
           tenant_id: string
           tier_breakdown: NonNullable<Json>
           total_amount: number
@@ -1994,11 +3318,19 @@ export type Database = {
         }
       }
       fn_auth_access_token_hook: { Args: { event: Json }; Returns: Json }
+      fn_auth_account_by_email: { Args: { _email: string }; Returns: string }
       fn_auth_claim_sign_in_request: {
         Args: { _email_hash: string; _ip_hash: string }
         Returns: number
       }
       fn_auth_sign_in_target: { Args: { _email: string }; Returns: string }
+      fn_billing_line_item_issue: {
+        Args: { _line_item_id: string; _require_number?: boolean }
+        Returns: {
+          invoice_number: string
+          issue_date: string
+        }[]
+      }
       fn_billing_period_close_review: {
         Args: { _period_id: string }
         Returns: Json
@@ -2190,6 +3522,284 @@ export type Database = {
       fn_entity_delete_edge: { Args: { p_id: string }; Returns: number }
       fn_entity_delete_microgrid: { Args: { p_id: string }; Returns: number }
       fn_entity_delete_org: { Args: { p_id: string }; Returns: number }
+      fn_erpnext_begin_create: {
+        Args: {
+          _connection_version: number
+          _posting: string
+          _run: string
+          _worker: string
+        }
+        Returns: string
+      }
+      fn_erpnext_claim: {
+        Args: {
+          _connection_version: number
+          _kind: string
+          _limit: number
+          _mapping_version: number
+          _org: string
+          _run: string
+          _worker: string
+        }
+        Returns: {
+          attempt_count: number
+          create_connection_version: number
+          customer_remote_name: string
+          disposition: string
+          error_code: string
+          posting_id: string
+          remote_name: string
+          source_id: string
+        }[]
+      }
+      fn_erpnext_connection_secret: {
+        Args: {
+          _api_key: string
+          _base_url: string
+          _org_id: string
+          _version: number
+        }
+        Returns: string
+      }
+      fn_erpnext_connection_verified: {
+        Args: {
+          _actor: string
+          _ok: boolean
+          _org_id: string
+          _version: number
+        }
+        Returns: {
+          api_key: string
+          base_url: string
+          company: string
+          created_at: string
+          customers_mode: string
+          cutover_date: string | null
+          invoices_mode: string
+          org_id: string
+          updated_at: string
+          updated_by: string | null
+          verified_at: string | null
+          verified_version: number | null
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "erpnext_connections"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_erpnext_create_refused: {
+        Args: { _posting: string; _run: string; _worker: string }
+        Returns: string
+      }
+      fn_erpnext_customer_missing: {
+        Args: {
+          _posting: string
+          _remote_name: string
+          _run: string
+          _worker: string
+        }
+        Returns: string
+      }
+      fn_erpnext_enqueue: {
+        Args: { _bills: string[]; _org: string; _run: string; _worker: string }
+        Returns: {
+          claimable: number
+          customers_added: number
+          invoices_added: number
+          skipped_before_cutover: number
+        }[]
+      }
+      fn_erpnext_mapping_name: {
+        Args: { _code: string; _required: boolean; _value: string }
+        Returns: string
+      }
+      fn_erpnext_mapping_snapshot: { Args: { _org_id: string }; Returns: Json }
+      fn_erpnext_posting_due: {
+        Args: {
+          _cutover: string
+          _mapping_version: number
+          _p: Omit<
+            Database["public"]["Tables"]["erpnext_postings"]["Row"],
+            Database["public"]["Tables"]["erpnext_postings"]["ComputedFields"]
+          >
+        }
+        Returns: boolean
+      }
+      fn_erpnext_record_remote: {
+        Args: {
+          _base_url: string
+          _company: string
+          _posting: string
+          _remote_name: string
+          _run: string
+          _worker: string
+        }
+        Returns: string
+      }
+      fn_erpnext_release_unstarted: {
+        Args: { _postings: string[]; _run: string; _worker: string }
+        Returns: number
+      }
+      fn_erpnext_require_staff: {
+        Args: { _org_id: string }
+        Returns: undefined
+      }
+      fn_erpnext_retry_posting: {
+        Args: { _org_id: string; _posting_id: string }
+        Returns: {
+          outcome: string
+          status: string
+          waits_for: string
+        }[]
+      }
+      fn_erpnext_save_connection: {
+        Args: {
+          _api_key: string
+          _api_secret?: string
+          _base_url: string
+          _company: string
+          _org_id: string
+        }
+        Returns: {
+          api_key: string
+          base_url: string
+          company: string
+          created_at: string
+          customers_mode: string
+          cutover_date: string | null
+          invoices_mode: string
+          org_id: string
+          updated_at: string
+          updated_by: string | null
+          verified_at: string | null
+          verified_version: number | null
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "erpnext_connections"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_erpnext_save_mapping: {
+        Args: {
+          _cost_centers: Json
+          _customer_contact: boolean
+          _customer_group: string
+          _energy_item: string
+          _income_account: string
+          _line_shape: string
+          _org_id: string
+          _receivable_account: string
+          _service_charge_item: string
+          _tax_account: string
+          _territory: string
+          _tier_items: Json
+        }
+        Returns: {
+          created_at: string
+          customer_contact: boolean
+          customer_group: string | null
+          energy_item: string
+          income_account: string
+          line_shape: string
+          org_id: string
+          receivable_account: string
+          service_charge_item: string | null
+          tax_account: string | null
+          territory: string | null
+          updated_at: string
+          updated_by: string | null
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "erpnext_mappings"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_erpnext_save_selection: {
+        Args: {
+          _customers_mode: string
+          _cutover_date?: string
+          _invoices_mode: string
+          _org_id: string
+        }
+        Returns: {
+          api_key: string
+          base_url: string
+          company: string
+          created_at: string
+          customers_mode: string
+          cutover_date: string | null
+          invoices_mode: string
+          org_id: string
+          updated_at: string
+          updated_by: string | null
+          verified_at: string | null
+          verified_version: number | null
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "erpnext_connections"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_erpnext_settle: {
+        Args: {
+          _code?: string
+          _outcome: string
+          _posted_total?: number
+          _posting: string
+          _run: string
+          _worker: string
+        }
+        Returns: string
+      }
+      fn_erpnext_sync_begin: {
+        Args: { _org: string; _run: string; _worker: string }
+        Returns: undefined
+      }
+      fn_erpnext_sync_due: {
+        Args: { _limit: number; _run: string; _worker: string }
+        Returns: {
+          api_key: string
+          base_url: string
+          claimable: number
+          company: string
+          connection_version: number
+          customers_mode: string
+          cutover_date: string
+          invoices_mode: string
+          org_id: string
+          scan_after_id: string
+        }[]
+      }
+      fn_erpnext_sync_mark: {
+        Args: {
+          _code: string
+          _org: string
+          _run: string
+          _scan_after_id: string
+          _worker: string
+        }
+        Returns: undefined
+      }
+      fn_erpnext_sync_tick: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fn_erpnext_waiting_count: {
+        Args: { _before: string; _kinds: string[]; _org_id: string }
+        Returns: number
+      }
       fn_finalize_user_invitation: {
         Args: {
           p_first_name: string
@@ -2295,9 +3905,258 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      fn_monitoring_apply: {
+        Args: {
+          _evaluations: Json
+          _labels: Json
+          _microgrid: string
+          _run: string
+          _turned_on_at: string
+          _worker: string
+        }
+        Returns: {
+          disposition: string
+          escalated: number
+          notices: number
+          opened: number
+          resolved: number
+          unchecked: number
+        }[]
+      }
+      fn_monitoring_coverage: {
+        Args: { _microgrid_id: string }
+        Returns: {
+          detector: string
+          last_reading_at: string
+          last_usable_at: string
+          subjects: number
+          usable: number
+        }[]
+      }
+      fn_monitoring_due: {
+        Args: { _limit: number; _run: string; _worker: string }
+        Returns: {
+          microgrid_id: string
+          microgrid_name: string
+          org_id: string
+          rules: Json
+          states: Json
+          timezone: string
+          turned_on_at: string
+        }[]
+      }
+      fn_monitoring_evaluate_tick: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fn_monitoring_health: {
+        Args: { _org_id: string }
+        Returns: {
+          last_attempt_at: string
+          last_evaluated_at: string
+          microgrid_id: string
+        }[]
+      }
+      fn_monitoring_incident_facts_error: {
+        Args: { _detector: string; _facts: Json }
+        Returns: string
+      }
+      fn_monitoring_mark_attempt: {
+        Args: { _microgrid: string; _run: string; _worker: string }
+        Returns: number
+      }
+      fn_monitoring_number_problem: {
+        Args: {
+          _field: string
+          _integer: boolean
+          _max: number
+          _min: number
+          _object: Json
+        }
+        Returns: string
+      }
+      fn_monitoring_retain: {
+        Args: { _limit: number; _run: string; _worker: string }
+        Returns: {
+          deleted: number
+          oldest_eligible_seconds: number
+        }[]
+      }
+      fn_monitoring_rule_params_error: {
+        Args: { _detector: string; _params: Json }
+        Returns: string
+      }
+      fn_monitoring_set_rule: {
+        Args: {
+          _detector: string
+          _enabled: boolean
+          _microgrid_id: string
+          _params: Json
+        }
+        Returns: {
+          created_at: string
+          detector: string
+          enabled: boolean
+          id: string
+          microgrid_id: string
+          params: NonNullable<Json>
+          updated_at: string
+          updated_by: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "monitoring_rules"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_monitoring_subject_on_microgrid: {
+        Args: { _device: string; _edge: string; _microgrid: string }
+        Returns: boolean
+      }
+      fn_monitoring_turned_on_at: { Args: { _org_id: string }; Returns: string }
       fn_next_invoice_number: {
         Args: { p_community_id: string; p_year: number }
         Returns: number
+      }
+      fn_notifying_claim: {
+        Args: { _limit: number; _org: string; _run: string; _worker: string }
+        Returns: {
+          address: string
+          attempt_count: number
+          channel: string
+          delivery_id: string
+          disposition: string
+          error_code: string
+          event: string
+          facts: Json
+          labels: Json
+          notice_created_at: string
+          notice_id: string
+          organization_name: string
+          severity: string
+          source_id: string
+          topic: string
+        }[]
+      }
+      fn_notifying_deliver_post: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fn_notifying_delivery_claimable: {
+        Args: {
+          _d: Omit<
+            Database["public"]["Tables"]["notifying_deliveries"]["Row"],
+            Database["public"]["Tables"]["notifying_deliveries"]["ComputedFields"]
+          >
+          _n: Omit<
+            Database["public"]["Tables"]["notifying_notices"]["Row"],
+            Database["public"]["Tables"]["notifying_notices"]["ComputedFields"]
+          >
+        }
+        Returns: boolean
+      }
+      fn_notifying_due: {
+        Args: { _run: string; _worker: string }
+        Returns: {
+          due: number
+          failing: boolean
+          oldest_due_at: string
+          org_id: string
+          overdue: boolean
+        }[]
+      }
+      fn_notifying_enqueue: {
+        Args: {
+          _dedupe_key: string
+          _event: string
+          _facts: Json
+          _labels: Json
+          _org: string
+          _severity: string
+          _source_id: string
+          _topic: string
+          _worker: string
+        }
+        Returns: Record<string, unknown>
+      }
+      fn_notifying_health: {
+        Args: { _org_id: string }
+        Returns: {
+          failed_last_7_days: number
+          last_sent_at: string
+          oldest_pending_at: string
+          pending: number
+          subscribers: number
+          topic: string
+        }[]
+      }
+      fn_notifying_overdue: { Args: { _due_at: string }; Returns: boolean }
+      fn_notifying_prune: {
+        Args: { _run: string; _worker: string }
+        Returns: Record<string, unknown>
+      }
+      fn_notifying_recipient_is_staff: {
+        Args: { _org_id: string; _user_id: string }
+        Returns: boolean
+      }
+      fn_notifying_settle: {
+        Args: {
+          _delivery: string
+          _error_code?: string
+          _outcome: string
+          _run: string
+          _worker: string
+        }
+        Returns: string
+      }
+      fn_notifying_source_counts: {
+        Args: { _org_id: string; _source_id: string; _topic: string }
+        Returns: {
+          dropped: number
+          event: string
+          failed: number
+          notices: number
+          pending: number
+          sent: number
+        }[]
+      }
+      fn_notifying_subscribe: {
+        Args: {
+          _channel: string
+          _minimum_severity: string
+          _org_id: string
+          _topic: string
+        }
+        Returns: {
+          channel: string
+          created_at: string
+          id: string
+          minimum_severity: string
+          org_id: string
+          topic: string
+          updated_at: string
+          user_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "notifying_subscriptions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_notifying_test_send: {
+        Args: { _org_id: string }
+        Returns: {
+          address: string
+          channel: string
+          sends_per_day: number
+          sends_today: number
+        }[]
+      }
+      fn_notifying_unsubscribe: {
+        Args: { _channel: string; _org_id: string; _topic: string }
+        Returns: boolean
       }
       fn_operation_agent_run_finish: {
         Args: {
@@ -2679,7 +4538,9 @@ export type Database = {
           entered_by_user_id: string | null
           id: string
           invoice_number: string | null
+          issue_date: string | null
           manual_reason: string | null
+          net_amount: number | null
           paid_at: string | null
           paid_by_user_id: string | null
           payment_failed_at: string | null
@@ -2689,8 +4550,11 @@ export type Database = {
           pesapal_order_id: string | null
           pesapal_redirect_url: string | null
           reading_source: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          tax_amount: number | null
+          tax_rate: number | null
           tenant_id: string
           tier_breakdown: NonNullable<Json>
           total_amount: number
@@ -2732,7 +4596,9 @@ export type Database = {
           entered_by_user_id: string | null
           id: string
           invoice_number: string | null
+          issue_date: string | null
           manual_reason: string | null
+          net_amount: number | null
           paid_at: string | null
           paid_by_user_id: string | null
           payment_failed_at: string | null
@@ -2742,8 +4608,11 @@ export type Database = {
           pesapal_order_id: string | null
           pesapal_redirect_url: string | null
           reading_source: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          tax_amount: number | null
+          tax_rate: number | null
           tenant_id: string
           tier_breakdown: NonNullable<Json>
           total_amount: number
@@ -2786,7 +4655,9 @@ export type Database = {
           entered_by_user_id: string | null
           id: string
           invoice_number: string | null
+          issue_date: string | null
           manual_reason: string | null
+          net_amount: number | null
           paid_at: string | null
           paid_by_user_id: string | null
           payment_failed_at: string | null
@@ -2796,8 +4667,11 @@ export type Database = {
           pesapal_order_id: string | null
           pesapal_redirect_url: string | null
           reading_source: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          tax_amount: number | null
+          tax_rate: number | null
           tenant_id: string
           tier_breakdown: NonNullable<Json>
           total_amount: number
@@ -2823,6 +4697,105 @@ export type Database = {
         Args: { _community_id: string; _path: string }
         Returns: boolean
       }
+      fn_site_checks_add_photo: {
+        Args: {
+          _bytes: number
+          _content_type: string
+          _height?: number
+          _photo_id: string
+          _result_id: string
+          _storage_path: string
+          _taken_at?: string
+          _width?: number
+        }
+        Returns: {
+          added_at: string
+          added_by: string | null
+          bytes: number
+          content_type: string
+          height: number | null
+          id: string
+          org_id: string
+          result_id: string
+          storage_path: string
+          taken_at: string | null
+          width: number | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "check_photos"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_site_checks_import: {
+        Args: { _checklist: Json; _org_id: string }
+        Returns: string
+      }
+      fn_site_checks_record: {
+        Args: {
+          _comment?: string
+          _expected_revision?: number
+          _reading?: number
+          _result_id: string
+          _status: string
+        }
+        Returns: {
+          comment: string | null
+          id: string
+          line_id: string
+          org_id: string
+          reading_unit: string | null
+          reading_value: number | null
+          recorded_at: string | null
+          recorded_by: string | null
+          revision: number
+          run_id: string
+          status: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "check_results"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_site_checks_require_staff: {
+        Args: { _org_id: string }
+        Returns: undefined
+      }
+      fn_site_checks_run_counts: {
+        Args: { _microgrid_id: string }
+        Returns: {
+          counts: Json
+          run_id: string
+        }[]
+      }
+      fn_site_checks_start_run: {
+        Args: { _microgrid_id: string; _title?: string; _version_id: string }
+        Returns: string
+      }
+      fn_site_checks_submit_run: {
+        Args: { _run_id: string }
+        Returns: {
+          id: string
+          microgrid_id: string
+          org_id: string
+          started_at: string
+          started_by: string | null
+          status: string
+          submitted_at: string | null
+          submitted_by: string | null
+          title: string | null
+          version_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "check_runs"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       fn_tenant_access_count: {
         Args: { _tenant_ids: string[] }
         Returns: number
@@ -2839,9 +4812,20 @@ export type Database = {
           email: string
         }[]
       }
+      fn_tenant_access_notice_claim: {
+        Args: { _org_id: string }
+        Returns: boolean
+      }
       fn_tenant_access_revoke: {
         Args: { _access_id: string; _tenant_id: string }
         Returns: boolean
+      }
+      fn_tenant_billed_month: {
+        Args: { _month: string; _tenant_id: string }
+        Returns: {
+          timezone: string
+          usage_kwh: number
+        }[]
       }
       fn_tenant_home: {
         Args: { _tenant_id: string }
@@ -2862,6 +4846,79 @@ export type Database = {
           device_id: string
           effective_from: string
           effective_to: string
+        }[]
+      }
+      fn_worker_job_spec: {
+        Args: { _job: string }
+        Returns: Record<string, unknown>
+      }
+      fn_worker_lease: {
+        Args: { _job: string; _org_id?: string; _time_bound_seconds: number }
+        Returns: {
+          expires_at: string
+          run_id: string
+          status: string
+          worker_id: string
+        }[]
+      }
+      fn_worker_lease_live: {
+        Args: { _job: string; _run_id: string; _worker_id: string }
+        Returns: string
+      }
+      fn_worker_lease_settle: {
+        Args: {
+          _counts?: Json
+          _error_code?: string
+          _outcome: string
+          _run_id: string
+        }
+        Returns: string
+      }
+      fn_worker_pause: {
+        Args: { _hours: number; _job: string; _org_id?: string }
+        Returns: {
+          outcome: string
+          paused_until: string
+        }[]
+      }
+      fn_worker_resume: {
+        Args: { _job: string; _org_id?: string }
+        Returns: {
+          outcome: string
+        }[]
+      }
+      fn_worker_run_settle: {
+        Args: {
+          _counts?: Json
+          _error_code?: string
+          _outcome: string
+          _run_id?: string
+          _started_at?: string
+          _worker_id: string
+        }
+        Returns: string
+      }
+      fn_worker_status: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          checked_at: string
+          created_at: string
+          ended_at: string
+          failure_limit: number
+          failures_in_a_row: number
+          job: string
+          label: string
+          last_run_ended_at: string
+          last_run_error_code: string
+          last_run_outcome: string
+          last_run_started_at: string
+          oldest_eligible_at: string
+          oldest_eligible_seconds: number
+          org_id: string
+          paused_at: string
+          paused_until: string
+          scope_type: string
+          worker_id: string
         }[]
       }
       is_super_admin: { Args: Record<PropertyKey, never>; Returns: boolean }

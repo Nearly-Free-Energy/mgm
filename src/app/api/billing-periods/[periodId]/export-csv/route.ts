@@ -202,6 +202,11 @@ export async function GET(
       `
       id,
       invoice_number,
+      issue_date,
+      service_charge_amount,
+      net_amount,
+      tax_amount,
+      tax_rate,
       created_at,
       start_kwh,
       end_kwh,
@@ -306,6 +311,11 @@ export async function GET(
       lineItem: {
         id: row.id as string,
         invoice_number: (row.invoice_number as string | null) ?? null,
+        issue_date: (row.issue_date as string | null) ?? null,
+        service_charge_amount: (row.service_charge_amount as number | null) ?? null,
+        net_amount: (row.net_amount as number | null) ?? null,
+        tax_amount: (row.tax_amount as number | null) ?? null,
+        tax_rate: (row.tax_rate as number | null) ?? null,
         created_at: (row.created_at as string | null) ?? "",
         start_kwh: (row.start_kwh as number | null) ?? null,
         end_kwh: (row.end_kwh as number | null) ?? null,

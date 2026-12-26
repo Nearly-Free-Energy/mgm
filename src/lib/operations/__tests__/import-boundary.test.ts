@@ -86,6 +86,8 @@ describe("operations import boundary", () => {
     // of the functions' checks if a privilege were ever granted back.
     expect(text).not.toMatch(/\.(insert|update|upsert|delete)\(/);
     expect([...text.matchAll(/\.rpc\(\s*"([a-z_]+)"/g)].map((match) => match[1]).sort()).toEqual([
+      "fn_operation_agent_run_finish",
+      "fn_operation_agent_run_reserve",
       "fn_operation_capture",
       "fn_operation_create",
       "fn_operation_result",

@@ -1,11 +1,13 @@
 import type { DeviceReading } from "@/lib/adapters/types";
 import { energySeriesAxis } from "./energy-series";
-import { MeteringError } from "./errors";
+import { MeteringError, type MeteringErrorReason } from "./errors";
 import type {
   DeviceEnergySeries,
   DeviceEnergySeriesRequest,
   MeteringProvider,
   MeteringReadRequest,
+  SiteNow,
+  SiteNowRequest,
   SiteSamples,
   SiteSamplesRequest,
 } from "./types";
@@ -25,6 +27,13 @@ export type FixtureProviderOptions = {
   siteSamples?: (request: SiteSamplesRequest) => SiteSamples;
   /** Generates meter energy series; without it, getDeviceEnergySeries answers 503. */
   energySeries?: (request: DeviceEnergySeriesRequest) => DeviceEnergySeries;
+  /**
+   * Gives a site's present values; without it, readSiteNow answers 503
+   * with the reason `no_present_values` (MeteringErrorReason), which
+   * Monitoring's site reader skips as a source with no present read. It
+   * may throw a MeteringError to stand for a source that cannot be read.
+   */
+  siteNow?: (request: SiteNowRequest) => SiteNow;
 };
 
 export type FixtureReading = {
@@ -91,6 +100,33 @@ export class FixtureMeteringProvider implements MeteringProvider {
       );
     }
     return this.options.energySeries(request);
+  }
+
+  async readSiteNow(request: SiteNowRequest): Promise<SiteNow> {
+    const { gateways, battery, gridMeter, meters } = request.sources;
+    const edgeIds = [
+      ...gateways.map((gateway) => gateway.edgeOpenemsId),
+      ...[battery, gridMeter, ...meters].flatMap((device) => (device ? [device.edgeOpenemsId] : [])),
+    ];
+    for (const edgeId of edgeIds) {
+      if (!isSyntheticEdgeId(edgeId)) {
+        throw new MeteringError(
+          `Synthetic present values are given only for edges whose id starts with ${SYNTHETIC_EDGE_ID_PREFIX}`,
+          "METERING_INVALID_DATA",
+          400,
+          { microgridId: request.microgridId }
+        );
+      }
+    }
+    if (!this.options.siteNow) {
+      throw new MeteringError(
+        "This fixture provider has no present values",
+        "METERING_CONFIGURATION",
+        503,
+        { reason: "no_present_values" satisfies MeteringErrorReason }
+      );
+    }
+    return this.options.siteNow(request);
   }
 
   async getReadings(request: MeteringReadRequest): Promise<DeviceReading[]> {

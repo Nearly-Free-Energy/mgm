@@ -5,7 +5,7 @@ import {
   siteDayRefusal,
   type SiteDayCapture,
 } from "@/lib/metering/site-day-evidence";
-import type { Operation, OperationCaptureResult, OperationEvidence } from "@/lib/types/domain";
+import type { Operation, OperationAgentRun, OperationCaptureResult, OperationEvidence } from "@/lib/types/domain";
 import { OperationsCapability, type SiteDayCapturer } from "../capability";
 import { OPERATIONS_DISABLED_MESSAGE } from "../errors";
 import type { OperationsRepository, RepositoryOutcome } from "../repository";
@@ -17,6 +17,7 @@ const OP = "550e8400-e29b-41d4-a716-446655440010";
 const KEY = "550e8400-e29b-41d4-a716-4466554400aa";
 const OTHER_KEY = "550e8400-e29b-41d4-a716-4466554400ab";
 const EVIDENCE = "550e8400-e29b-41d4-a716-4466554400e1";
+const RUN = "550e8400-e29b-41d4-a716-4466554400b1";
 const USER = "user-1";
 
 /** Noon UTC on 2026-11-11: it is the 11th in Kampala (+3) and in UTC. */
@@ -40,6 +41,27 @@ const operation = (over: Partial<Operation> = {}): Operation => ({
   ...over,
 });
 
+const agentRun = (over: Partial<OperationAgentRun> = {}): OperationAgentRun =>
+  ({
+    id: RUN,
+    operation_id: OP,
+    status: "running",
+    started_at: "2026-11-11T08:30:00Z",
+    ...over,
+  }) as OperationAgentRun;
+
+const IDENTITY = { harnessId: "double", harnessVersion: "1", modelConfigId: "double-config" };
+const FIGURES = {
+  status: "completed",
+  steps: 1,
+  toolCalls: 1,
+  inputTokens: 10,
+  outputTokens: 5,
+  costMicro: 0,
+  latencyMs: 100,
+  trace: [],
+} as const;
+
 const ok = <T>(data: T): RepositoryOutcome<T> => ({ data, error: null });
 const refused = (details: string, code: string, message = `${details}: text`): RepositoryOutcome<never> => ({
   data: null,
@@ -61,6 +83,8 @@ function repo(over: Partial<OperationsRepository> = {}): OperationsRepository & 
     captureEvidence: vi.fn(async () => ok(captured("stored"))),
     recordResult: vi.fn(async () => ok(operation({ status: "completed", result: { schema: "site-day-result/1" }, result_size: 40 }))),
     transition: vi.fn(async (_id, to, failure) => ok(operation({ status: to, failure_code: failure }))),
+    reserveAgentRun: vi.fn(async () => ok(agentRun())),
+    finishAgentRun: vi.fn(async (input) => ok(agentRun({ status: input.status }))),
     ...over,
   } as never;
 }
@@ -271,6 +295,8 @@ describe("the plugin gate", () => {
     ["captureEvidence", (c) => c.captureEvidence(OP)],
     ["writeResult", (c) => c.writeResult(OP, {})],
     ["cancelInvestigation", (c) => c.cancelInvestigation(OP)],
+    ["reserveAssistantRun", (c) => c.reserveAssistantRun(OP, IDENTITY)],
+    ["finishAssistantRun", (c) => c.finishAssistantRun(RUN, FIGURES)],
   ];
 
   it.each(WRITES)("%s refuses while the plugin is off, before reading or writing anything", async (_name, step) => {
@@ -282,7 +308,16 @@ describe("the plugin gate", () => {
       message: OPERATIONS_DISABLED_MESSAGE,
     });
     expect(repository.isPluginEnabled).toHaveBeenCalledWith(ORG);
-    for (const name of ["getOperation", "getMicrogridOrganization", "createOperation", "captureEvidence", "recordResult", "transition"] as const) {
+    for (const name of [
+      "getOperation",
+      "getMicrogridOrganization",
+      "createOperation",
+      "captureEvidence",
+      "recordResult",
+      "transition",
+      "reserveAgentRun",
+      "finishAgentRun",
+    ] as const) {
       expect(repository[name], name).not.toHaveBeenCalled();
     }
     expect(meter.captureSiteDay).not.toHaveBeenCalled();
@@ -293,6 +328,8 @@ describe("the plugin gate", () => {
     expect(await step(capability)).toMatchObject({ ok: false, status: 503, code: "operations_gate_unavailable" });
     expect(repository.transition).not.toHaveBeenCalled();
     expect(repository.createOperation).not.toHaveBeenCalled();
+    expect(repository.reserveAgentRun).not.toHaveBeenCalled();
+    expect(repository.finishAgentRun).not.toHaveBeenCalled();
     expect(meter.captureSiteDay).not.toHaveBeenCalled();
   });
 
@@ -311,6 +348,48 @@ describe("the plugin gate", () => {
     const { capability, repository } = make(repo(), metering(), { active: () => false });
     expect(await step(capability)).toMatchObject({ ok: false, status: 500, code: "operations_composition_disposed" });
     expect(repository.isPluginEnabled).not.toHaveBeenCalled();
+  });
+});
+
+describe("the assistant's run record", () => {
+  it("reserves a run for a running operation under the identity it is given", async () => {
+    const { capability, repository } = make();
+    expect(await capability.reserveAssistantRun(OP, IDENTITY)).toEqual({
+      ok: true,
+      data: { id: RUN, operationId: OP, status: "running", startedAt: "2026-11-11T08:30:00Z" },
+    });
+    expect(repository.reserveAgentRun).toHaveBeenCalledWith({ operationId: OP, ...IDENTITY });
+  });
+
+  it("does not reserve a run for an operation that is not running", async () => {
+    const { capability, repository } = make(repo({ getOperation: vi.fn(async () => operation({ status: "completed" })) }));
+    expect(await capability.reserveAssistantRun(OP, IDENTITY)).toMatchObject({ ok: false, status: 409, code: "operation_not_running" });
+    expect(repository.reserveAgentRun).not.toHaveBeenCalled();
+  });
+
+  it("returns the database's refusal of a second run by its code", async () => {
+    const { capability } = make(repo({ reserveAgentRun: vi.fn(async () => refused("agent_run_exists", "55000")) }));
+    expect(await capability.reserveAssistantRun(OP, IDENTITY)).toMatchObject({ ok: false, status: 409, code: "agent_run_exists" });
+  });
+
+  it("finishes the run with the figures it is given", async () => {
+    const { capability, repository } = make();
+    expect(await capability.finishAssistantRun(RUN, { ...FIGURES, status: "stopped_budget" })).toMatchObject({
+      ok: true,
+      data: { id: RUN, status: "stopped_budget" },
+    });
+    expect(repository.finishAgentRun).toHaveBeenCalledWith({ runId: RUN, ...FIGURES, status: "stopped_budget" });
+  });
+
+  it("refuses a malformed run id before it asks the database", async () => {
+    const { capability, repository } = make();
+    expect(await capability.finishAssistantRun("nope", FIGURES)).toMatchObject({
+      ok: false,
+      status: 400,
+      code: "operations_invalid_run_id",
+      field: "run_id",
+    });
+    expect(repository.finishAgentRun).not.toHaveBeenCalled();
   });
 });
 
@@ -767,5 +846,79 @@ describe("reads", () => {
     expect(await make(repo({ getMicrogridOrganization: vi.fn(async () => ({ microgridId: MICROGRID, orgId: OTHER_ORG })) })).capability.listInvestigations(MICROGRID)).toMatchObject({ status: 403 });
     expect(await make().capability.listInvestigations("x")).toMatchObject({ status: 400 });
     expect(await make(repo({ listOperations: vi.fn(async () => { throw new Error("x"); }) })).capability.listInvestigations(MICROGRID)).toMatchObject({ status: 503 });
+  });
+});
+
+describe("getAssistantRunHistory (#133 A3-10)", () => {
+  const RUN_ROW = {
+    id: "550e8400-e29b-41d4-a716-4466554400f1",
+    status: "stopped_budget",
+    harness_id: "scripted",
+    harness_version: "1",
+    model_config_id: "scripted-echo",
+    steps: 12,
+    tool_calls: 3,
+    input_tokens: 10,
+    output_tokens: 4,
+    cost_micro: 250,
+    latency_ms: 1840,
+    started_at: "2026-11-11T09:00:00Z",
+    ended_at: "2026-11-11T09:00:02Z",
+    trace: [{ kind: "step_start", step: 1 }, { kind: "budget_stop", step: 13, budget: "model_calls" }],
+  };
+
+  it("reads the operation's run and the organization's count from the last 24 hours, with the capability's clock", async () => {
+    const { capability, repository } = make(repo({ getAgentRun: vi.fn(async () => RUN_ROW), countAgentRunsSince: vi.fn(async () => 7) } as never));
+    const result = await capability.getAssistantRunHistory(OP);
+    expect(repository.countAgentRunsSince).toHaveBeenCalledWith(ORG, "2026-11-10T12:00:00.000Z");
+    expect(repository.getAgentRun).toHaveBeenCalledWith(OP);
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        investigation: expect.objectContaining({ id: OP, status: "running" }),
+        startedLast24h: 7,
+        run: {
+          id: RUN_ROW.id,
+          status: "stopped_budget",
+          harnessId: "scripted",
+          harnessVersion: "1",
+          modelConfigId: "scripted-echo",
+          steps: 12,
+          toolCalls: 3,
+          inputTokens: 10,
+          outputTokens: 4,
+          costMicro: 250,
+          latencyMs: 1840,
+          startedAt: "2026-11-11T09:00:00Z",
+          endedAt: "2026-11-11T09:00:02Z",
+          // Read from the trace's last event: nothing of the trace is served.
+          stop: "budget_model_calls",
+        },
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("step_start");
+  });
+
+  it("answers no run as null, and still counts", async () => {
+    const { capability } = make(repo({ getAgentRun: vi.fn(async () => null), countAgentRunsSince: vi.fn(async () => 50) } as never));
+    expect(await capability.getAssistantRunHistory(OP)).toMatchObject({ ok: true, data: { run: null, startedLast24h: 50 } });
+  });
+
+  it("is refused as for any read: not found, another organization's operation, a malformed id, a failed read, a disposed composition", async () => {
+    const reads = { getAgentRun: vi.fn(async () => null), countAgentRunsSince: vi.fn(async () => 0) };
+    expect(await make(repo({ ...reads, getOperation: vi.fn(async () => null) } as never)).capability.getAssistantRunHistory(OP)).toMatchObject({ status: 404 });
+    expect(await make(repo({ ...reads, getOperation: vi.fn(async () => operation({ org_id: OTHER_ORG })) } as never)).capability.getAssistantRunHistory(OP)).toMatchObject({ status: 403 });
+    expect(await make(repo(reads as never)).capability.getAssistantRunHistory("x")).toMatchObject({ status: 400 });
+    expect(await make(repo({ ...reads, getAgentRun: vi.fn(async () => { throw new Error("x"); }) } as never)).capability.getAssistantRunHistory(OP)).toMatchObject({ status: 503 });
+    expect(await make(repo({ ...reads, countAgentRunsSince: vi.fn(async () => { throw new Error("x"); }) } as never)).capability.getAssistantRunHistory(OP)).toMatchObject({ status: 503 });
+    expect(await make(repo(reads as never), metering(), { active: () => false }).capability.getAssistantRunHistory(OP)).toMatchObject({ code: "operations_composition_disposed" });
+  });
+
+  it("asks no plugin gate: the history of a stored investigation stays readable while the plugin is off", async () => {
+    const { capability, repository } = make(
+      repo({ isPluginEnabled: vi.fn(async () => false), getAgentRun: vi.fn(async () => null), countAgentRunsSince: vi.fn(async () => 0) } as never)
+    );
+    expect(await capability.getAssistantRunHistory(OP)).toMatchObject({ ok: true });
+    expect(repository.isPluginEnabled).not.toHaveBeenCalled();
   });
 });

@@ -69,6 +69,8 @@ afterEach(async () => {
 
 describe("MGM root runtime", () => {
   it("loads the platform plugins once and reuses the root", async () => {
+    // The assertion below that no model provider registers holds only without the installation's key.
+    vi.stubEnv("MGM_ANTHROPIC_API_KEY", "");
     const runtime = await getMgmRuntime();
     expect(await getMgmRuntime()).toBe(runtime);
     expect(runtime.fibers.map((fiber) => fiber.name)).toEqual([
@@ -83,6 +85,10 @@ describe("MGM root runtime", () => {
       "payments-surface",
       "tenant-app-surface",
       "operations-surface",
+      "notifying-surface",
+      "monitoring-surface",
+      "erpnext-surface",
+      "site-checks-surface",
       "metering-providers",
       "openems-metering",
       "fixture-metering",
@@ -90,14 +96,35 @@ describe("MGM root runtime", () => {
       "pesapal",
       "mail-transports",
       "smtp",
+      "notice-topics",
+      "notice-channels",
+      "notifying-platform",
+      "monitoring-detectors",
+      "monitoring-platform",
+      "model-providers",
+      "anthropic-model",
     ]);
     expect(runtime.catalog.plugins).toBe(MGM_BUNDLED_PLUGINS);
     expect(runtime.meteringProviders.names()).toEqual(["openems"]);
     expect(runtime.paymentProviders.names()).toEqual(["pesapal"]);
     expect(runtime.mailTransports.has("smtp")).toBe(true);
+    // Monitoring registers its topic (MON 5); email is built in (RFC #454 § 4.7).
+    expect(runtime.noticeTopics.ids()).toEqual(["monitoring.incident"]);
+    // The bundled detectors, registered by Monitoring's platform plugin (RFC #454 § 4.2).
+    expect(runtime.monitoringDetectors.list().map((detector) => detector.name).sort()).toEqual([
+      "battery-charge",
+      "battery-voltage",
+      "gateway-offline",
+      "grid-outage",
+      "meter-voltage",
+    ]);
+    expect(runtime.noticeChannels.ids()).toEqual(["email"]);
+    // No model provider without the installation's credential (ADR-007 decision 5).
+    expect(runtime.modelProviders.names()).toEqual([]);
     // Each contribution or compiled-in GUI added later shows up here.
     expect(runtime.mgmSurface.snapshot().views.map((v) => `${v.plugin} ${v.def.id}`)).toEqual([
       "organization-directory org.today",
+      "organization-directory org.workers",
       "metering metering.site-day",
       "billing billing.periods",
       "billing billing.period-review",
@@ -116,6 +143,16 @@ describe("MGM root runtime", () => {
       "tenant-app tenant.connected-apps",
       "operations operations.investigations",
       "operations operations.investigation",
+      "operations operations.investigation-run",
+      "notifying notifying.subscriptions",
+      "monitoring monitoring.incidents",
+      "monitoring monitoring.incident",
+      "monitoring monitoring.rules",
+      "erpnext erpnext.setup",
+      "erpnext erpnext.mapping",
+      "erpnext erpnext.postings",
+      "site-checks checks.runs",
+      "site-checks checks.run",
     ]);
     expect([...new Set(runtime.mgmSurface.snapshot().nav.map((entry) => entry.plugin))]).toEqual([
       "organization-directory",
@@ -124,6 +161,9 @@ describe("MGM root runtime", () => {
       "billing",
       "payments",
       "tenant-app",
+      "notifying",
+      "erpnext",
+      "site-checks",
     ]);
     expect(runtime.mgmSurface.snapshot().guis).toEqual([GRIDTOP_META]);
   });

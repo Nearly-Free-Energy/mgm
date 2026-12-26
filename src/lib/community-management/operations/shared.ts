@@ -96,6 +96,43 @@ export async function requireCommunityPlugin(
   });
 }
 
+/** What a failed organization lookup answers, per record (#366). */
+const LOOKUP_UNAVAILABLE = {
+  community: { code: "community_lookup_unavailable", what: "community" },
+  microgrid: { code: "microgrid_lookup_unavailable", what: "microgrid" },
+  tenant: { code: "tenant_lookup_unavailable", what: "tenant" },
+} as const;
+
+/**
+ * Runs an organization lookup, answering a read that threw as a 503 a retry
+ * may clear. The repository throws only when a read fails and returns null
+ * for a row that is not there, which the caller still refuses as the
+ * person's 403; if a repository comes to return null for a failed read,
+ * that answers 403 again.
+ */
+export async function lookupOrganization<T>(
+  record: keyof typeof LOOKUP_UNAVAILABLE,
+  lookup: () => Promise<T>
+): Promise<{ ok: true; value: T } | CommunityManagementError> {
+  try {
+    return { ok: true, value: await lookup() };
+  } catch {
+    return lookupUnavailable(record);
+  }
+}
+
+/** The 503 for a record whose lookup failed. */
+export function lookupUnavailable(
+  record: keyof typeof LOOKUP_UNAVAILABLE
+): CommunityManagementError {
+  const { code, what } = LOOKUP_UNAVAILABLE[record];
+  return communityFailure({
+    status: 503,
+    code,
+    message: `This ${what} could not be looked up. Try again shortly.`,
+  });
+}
+
 export function accessDenied(message: string): CommunityManagementError {
   return communityFailure({
     status: 403,

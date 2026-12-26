@@ -9,7 +9,10 @@
  * every label and href returned comes from the manifest, and an id in the
  * path only picks among the places the manifest already lists. An id the
  * manifest does not list sets `unplaced` and yields no label. Callers that
- * act on the path re-check membership on the server.
+ * act on the path re-check membership on the server. The one exception is
+ * contributedView, which also takes the crumbs of a loaded view's model:
+ * those the server resolved for the caller (resolveSegments in
+ * ../server/entities.ts), never the path.
  */
 import {
   MGM_BUNDLED_PLUGINS,
@@ -18,6 +21,7 @@ import {
   type CatalogEntityKind,
   type CoreEntityKind,
 } from "@/lib/plugins/bundled";
+import { microgridSetupHref } from "@/lib/microgrid-links";
 import type { EntityRef, Href, Id, InitialView, NavEntry, OrgManifest, Trail, ViewModel } from "../../contract";
 
 export interface LegacyView extends InitialView {
@@ -75,6 +79,8 @@ export function entityFromPath(
   return null;
 }
 
+const pathOf = (href: string) => href.split(/[?#]/, 1)[0];
+
 const refOf = ({ kind, id, label, href }: EntityRef): EntityRef => ({ kind, id, label, ...(href ? { href } : {}) });
 
 /** Null when the path is not a catalog page served outside the contract. */
@@ -90,10 +96,13 @@ export function legacyView(
 /**
  * What the shell shows above a contributed view on its own page: the view's
  * id and title, with the scope, trail and current app derived from the path
- * as legacyView derives them. Off the catalog, the organization and the
- * model's own trail. ViewBoundary calls it in the browser once the model
- * has loaded; before then the shell shows unloadedView's answer, which
- * derives the same scope and trail from the path.
+ * as legacyView derives them, then each crumb of the model's own trail that
+ * the path's trail lacks: a deeper record the server resolved for the caller,
+ * such as a billing period, so the path names the item the page is about
+ * (#238). Off the catalog, the organization and the model's own trail.
+ * ViewBoundary calls it in the browser once the model has loaded; before
+ * then the shell shows unloadedView's answer, which derives the same scope
+ * and trail from the path, without the deeper records.
  */
 export function contributedView(
   pathWithQuery: string,
@@ -102,7 +111,12 @@ export function contributedView(
   plugins: readonly BundledPlugin[] = MGM_BUNDLED_PLUGINS,
 ): InitialView & { view: Id; nav: Id | null; unplaced: boolean } {
   const parsed = parsePath(pathWithQuery, plugins, true);
-  if (parsed) return { ...placeView(parsed, manifest), view: model.view, title: model.title };
+  if (parsed) {
+    const placed = placeView(parsed, manifest);
+    const trail = [...placed.trail];
+    for (const crumb of model.trail) if (!trail.some((t) => t.href === crumb.href)) trail.push(crumb);
+    return { ...placed, view: model.view, title: model.title, trail, tabs: sectionTabs(parsed, manifest.org, placed.scope) };
+  }
   const { org } = manifest;
   return {
     view: model.view,
@@ -131,7 +145,37 @@ export function unloadedView(
   plugins: readonly BundledPlugin[] = MGM_BUNDLED_PLUGINS,
 ): (InitialView & { view: Id; nav: Id | null; unplaced: boolean }) | null {
   const parsed = parsePath(pathWithQuery, plugins, true);
-  return parsed && { ...placeView(parsed, manifest), view };
+  if (!parsed) return null;
+  const placed = placeView(parsed, manifest);
+  return { ...placed, view, tabs: sectionTabs(parsed, manifest.org, placed.scope) };
+}
+
+/** The microgrid pages a view serves at the top of a section, keyed by the path's third segment. */
+const SECTIONS: Record<string, Id> = { operations: "metering.operations", billing: "billing.periods" };
+
+/**
+ * A microgrid's section tabs (Operations · Billing · Setup) on the top page
+ * of a section a view serves, as microgrids/[id]/tab-nav.tsx draws them on
+ * the Setup pages, which that layout serves outside the shell. Operations
+ * and Billing come from the caller's nav entries, each left out when the
+ * caller has none (its plugin off), and are filled only from the scope;
+ * Setup is the microgrid's first Setup page. None on a deeper page (a
+ * period's review), which has its own attached tabs. If tab-nav.tsx's tabs
+ * change, change these with them.
+ */
+function sectionTabs(parsed: ParsedPath, org: OrgManifest, scope: LegacyView["scope"]): InitialView["tabs"] {
+  const { segments, kinds } = parsed;
+  const microgrid = scope.microgrid;
+  const section = segments.length === 3 && segments[0] === "microgrids" && kinds[1] === "microgrid" ? segments[2] : null;
+  if (!microgrid || section === null || !(section in SECTIONS)) return [];
+  const tabs: InitialView["tabs"] = [];
+  for (const [segment, id] of Object.entries(SECTIONS)) {
+    const entry = org.nav.find((n) => n.id === id);
+    const href = entry && fill(entry, parsed, scope);
+    if (entry && href) tabs.push({ title: entry.title, href, current: segment === section });
+  }
+  tabs.push({ title: "Setup", href: microgridSetupHref(encodeURIComponent(microgrid.id)) as Href, current: false });
+  return tabs;
 }
 
 function placeView(parsed: ParsedPath, manifest: { org: OrgManifest }): LegacyView {
@@ -165,7 +209,19 @@ function placeView(parsed: ParsedPath, manifest: { org: OrgManifest }): LegacyVi
     const ref = scope[kind];
     if (ref?.href) trail.push({ label: ref.label, href: ref.href });
   }
-  if (nav && filled && trail[trail.length - 1].href !== filled) trail.push({ label: nav.title, href: filled });
+  // The app follows the places, unless it is the last crumb, or the list a
+  // place the path names belongs to (Organizations over an organization's
+  // page, Communities over a community's), which goes before that place, so
+  // the section comes before the item (#238). The organization crumb leads
+  // every trail, so on a page that does not name it (the Organizations list)
+  // the app stays after it.
+  if (nav && filled && trail[trail.length - 1].href !== filled) {
+    const app = { label: nav.title, href: filled };
+    const namesOrg = parsed.kinds.includes("organization");
+    const listed = trail.findIndex((crumb, i) => (i > 0 || namesOrg) && pathOf(crumb.href).startsWith(`${pathOf(filled)}/`));
+    if (listed === -1) trail.push(app);
+    else trail.splice(listed, 0, app);
+  }
 
   return {
     view: null,
@@ -194,7 +250,10 @@ export function resolveLegacyView(
   const view = legacyView(pathWithQuery, manifest, plugins);
   if (view) return view;
   const served = parsePath(pathWithQuery, plugins, true);
-  if (served) return placeView(served, manifest);
+  if (served) {
+    const placed = placeView(served, manifest);
+    return { ...placed, tabs: sectionTabs(served, manifest.org, placed.scope) };
+  }
   const { org } = manifest;
   return {
     view: null,

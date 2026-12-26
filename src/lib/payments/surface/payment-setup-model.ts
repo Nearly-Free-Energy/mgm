@@ -43,7 +43,7 @@ export const PAYMENT_SETUP_COPY = {
   title: "Payment setup",
   statusLabel: "Online payments",
   nextLabel: "What to do",
-  linkLabel: "Community Payment page",
+  linkLabel: "Community payment page",
   ready: "Nothing to do: payment links use the community's live account.",
   sandbox: "Payment links use a sandbox account, so payments made through them are tests.",
   sandboxFix: "Switch to a live account on the community's Payment page.",

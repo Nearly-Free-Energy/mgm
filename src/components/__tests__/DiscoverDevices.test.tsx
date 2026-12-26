@@ -83,7 +83,7 @@ describe("DiscoverDevices", () => {
       render(<DiscoverDevices {...defaultProps} />);
 
       // Click discover
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       // Chip with grid_meter label should appear (StatusChip + Select value both render it)
       await waitFor(() => {
@@ -101,7 +101,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => {
         const input = screen.getByPlaceholderText("Enter device name") as HTMLInputElement;
@@ -130,7 +130,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       // Wait for Add button to appear (auto-selected by default)
       await waitFor(() => screen.getByRole("button", { name: /add 1 device/i }));
@@ -171,7 +171,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => screen.getByRole("button", { name: /add 1 device/i }));
 
@@ -218,7 +218,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => screen.getByRole("button", { name: /add 1 device/i }));
       fireEvent.click(screen.getByRole("button", { name: /add 1 device/i }));
@@ -248,7 +248,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => {
         expect(screen.getByText("Already added")).toBeDefined();
@@ -266,7 +266,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => screen.getByText("Already added"));
 
@@ -284,7 +284,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       const { container } = render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => screen.getByText("Already added"));
 
@@ -304,7 +304,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => screen.getByText("Already added"));
 
@@ -326,7 +326,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => {
         expect(
@@ -350,7 +350,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       // Add button is enabled (null-channel row auto-selected)
       await waitFor(() => screen.getByRole("button", { name: /add 1 device/i }));
@@ -386,7 +386,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => screen.getByRole("button", { name: /add 2 devices/i }));
       fireEvent.click(screen.getByRole("button", { name: /add 2 devices/i }));
@@ -414,7 +414,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       // Initially auto-selected → Add 1 device
       await waitFor(() => screen.getByRole("button", { name: /add 1 device/i }));
@@ -455,7 +455,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       // Both auto-selected by default → Add 2 devices
       await waitFor(() => screen.getByRole("button", { name: /add 2 devices/i }));
@@ -493,7 +493,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => screen.getByRole("button", { name: /add 1 device/i }));
 
@@ -530,7 +530,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => {
         // Already-added chip present
@@ -555,7 +555,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => {
         expect(
@@ -576,7 +576,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => {
         expect(screen.getByText(/Edge is offline/i)).toBeDefined();
@@ -597,7 +597,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => screen.getByRole("button", { name: /add 1 device/i }));
 
@@ -639,7 +639,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => {
         expect(screen.getByText(/Not listed: 1 component/)).toBeDefined();
@@ -674,7 +674,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => {
         expect(screen.getByText(/Not listed: 3 components/)).toBeDefined();
@@ -689,7 +689,7 @@ describe("DiscoverDevices", () => {
       } as Response);
 
       render(<DiscoverDevices {...defaultProps} />);
-      fireEvent.click(screen.getByRole("button", { name: /discover devices/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Discover" }));
 
       await waitFor(() => screen.getByRole("button", { name: /add 1 device/i }));
       expect(screen.queryByText(/Not listed:/)).toBeNull();

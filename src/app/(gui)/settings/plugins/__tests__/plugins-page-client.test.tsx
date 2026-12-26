@@ -96,7 +96,7 @@ describe("PluginsPageClient", () => {
     expect(html).toContain("tenants cannot open the tenant app");
     expect(html).not.toContain("fail closed");
   });
-  it("says turning the operations plugin on or off changes nothing yet, instead of the write-refusal note", () => {
+  it("says what a disabled operations plugin refuses and that stored investigations stay readable, instead of the write-refusal note", () => {
     const html = renderToStaticMarkup(
       (
         <PluginsPageClient
@@ -125,7 +125,10 @@ describe("PluginsPageClient", () => {
       ) as React.ReactElement
     );
 
-    expect(html).toContain("Turning it on or off changes nothing yet.");
+    expect(html).toContain(
+      "While it is off, no investigation can be started, continued or cancelled, and the assistant cannot be asked about one. Stored investigations stay readable."
+    );
+    expect(html).not.toContain("changes nothing yet");
     expect(html).not.toContain("fail closed");
     expect(html).not.toContain("keep existing records");
   });

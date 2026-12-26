@@ -8,11 +8,10 @@
  * person can select, a Copy link button, and the bill's own controls. It prints the text the server
  * formatted and copies the ext's link, which is the same as the link cell.
  *
- * The link is never an anchor: opening it starts a checkout for the bill
- * (src/app/api/billing-line-items/[lineItemId]/pay/route.ts), and it is
- * not an href the host hands out for navigation. If that route stops
- * starting a checkout when opened, revisit the first reason; the second
- * stands either way.
+ * The link is never an anchor: it is not an href the host hands out for
+ * navigation. (It also used to start a checkout when opened; since #219
+ * opening it shows the bill, and its Pay button starts the checkout,
+ * src/app/api/billing-line-items/[lineItemId]/pay/route.ts.)
  *
  * The window bar places the period's own links (Back to period, View
  * history) on the page's own view, as it does for any renderer not in
@@ -25,7 +24,7 @@
  * measure the budgets again.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { LiveState, ModelOf, RowOf, ActionRef, ViewProps } from "@/lib/gui/contract";
+import type { LiveState, ModelOf, RowOf, ActionRef, ViewModel, ViewProps, ViewState } from "@/lib/gui/contract";
 import type { GuiKit, SyncNode } from "@/lib/gui/contract-react";
 import { CONTROL, ControlList, TONE, ValueText } from "../period-review/controls";
 import { copyFigure } from "../period-review/copy";
@@ -120,7 +119,7 @@ function Bill(props: {
         <span className="gt:text-caption gt:font-semibold gt:uppercase gt:text-muted-foreground">{labelOf(LINK_KEY)}</span>
         {url !== null && link?.t === "text" ? (
           <>
-            {/* Text, never a link: opening it starts a checkout (see the module comment). */}
+            {/* Text, never a link: not an href the host hands out (see the module comment). */}
             <span className="gt:min-w-0 gt:break-all gt:select-all gt:font-mono gt:text-dense gt:text-foreground">{link.text}</span>
             <span>
               <button
@@ -159,14 +158,15 @@ function Bill(props: {
 function Queue({ model, kit }: { model: ModelOf<"collection">; kit: GuiKit }) {
   const live = kit.useLive(model);
   const m = live.model;
-  const page = kit.useView().model;
+  const view = kit.useView();
+  const page = view.model;
   const [said, setSaid] = useState("");
   const announce = useCallback((message: string) => setSaid((last) => (last === message ? `${message}${REPEAT}` : message)), []);
   const { copied, copy } = useCopy(announce);
   const links = readSendQueueExt(m);
   // A refresh that brings links this renderer cannot read: the kit's view
   // draws that model, without polling again, since this one still does.
-  if (!links || m.kind !== "collection") return <kit.KitView model={{ ...m, live: undefined }} />;
+  if (!links || m.kind !== "collection") return <kit.KitView model={{ ...m, live: undefined }} headerInShell={ownPage(view, m)} />;
   const { rows, columns, empty, next } = m.body;
   // On its own page the window bar places the period's controls.
   const own = page?.view === m.view;
@@ -188,7 +188,10 @@ function Queue({ model, kit }: { model: ModelOf<"collection">; kit: GuiKit }) {
           {empty.text && <p className="gt:max-w-prose gt:text-body gt:text-muted-foreground">{empty.text}</p>}
         </section>
       ) : (
-        <ul aria-label="Bills" className="gt:grid gt:gap-3 gt:medium:grid-cols-2">
+        <>
+          {/* Each bill's tenant is an h3, so the list gets an h2 under the page's h1 (#238). */}
+          <h2 className="gt:sr-only">Bills</h2>
+          <ul aria-label="Bills" className="gt:grid gt:gap-3 gt:medium:grid-cols-2">
           {rows.map((row, i) => {
             const url = links.urls[i];
             return (
@@ -204,7 +207,8 @@ function Queue({ model, kit }: { model: ModelOf<"collection">; kit: GuiKit }) {
               />
             );
           })}
-        </ul>
+          </ul>
+        </>
       )}
       {next && (
         <kit.Link href={next} className="gt:inline-flex gt:items-center gt:text-primary gt:hover:underline gt:pointer-coarse:min-h-11">
@@ -218,7 +222,23 @@ function Queue({ model, kit }: { model: ModelOf<"collection">; kit: GuiKit }) {
   );
 }
 
+/**
+ * Whether `model` is the page's own view, whose title, subtitle and controls
+ * the window bar draws for this view, since it is not in PLACE_PAGE_CONTROLS
+ * (inWindowBar in ../../page-view.tsx, not imported, so this chunk shares no
+ * module with the shell); if it joins that list, revisit.
+ */
+function ownPage(view: Pick<ViewState, "view" | "model">, model: Pick<ViewModel, "view">): boolean {
+  return view.view === model.view || view.model?.view === model.view;
+}
+
+/** The kit's view of a model this renderer cannot read, its header left to the window bar on its own page. */
+function KitFallback({ model, kit }: Props): SyncNode {
+  const view = kit.useView();
+  return <kit.KitView model={model} headerInShell={ownPage(view, model)} />;
+}
+
 export default function SendQueueView({ model, kit }: Props): SyncNode {
-  if (model.kind !== "collection" || !readSendQueueExt(model)) return <kit.KitView model={model} />;
+  if (model.kind !== "collection" || !readSendQueueExt(model)) return <KitFallback model={model} kit={kit} />;
   return <Queue model={model} kit={kit} />;
 }

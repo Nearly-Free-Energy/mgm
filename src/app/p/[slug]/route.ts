@@ -4,14 +4,14 @@
  * Customer-facing short-URL indirection (#223). The PDF bill embeds
  * `${origin}/p/<6-8 char base62>`; the customer clicks from WhatsApp (no
  * session); we resolve the slug to a line_item_id via service-role SELECT
- * and 302 to `/api/billing-line-items/<id>/pay`, where the existing flow
- * (rate-limit, Payments capability checkout, Pesapal session redirect)
- * takes over.
+ * and 302 to `/api/billing-line-items/<id>/pay`, where the payment link
+ * takes over: it shows the bill with a Pay button, which starts the
+ * checkout (#219).
  *
  * Why a separate route (vs. embedding the slug-resolve inside /pay)?
- *   - Keeps the legacy `/api/billing-line-items/<uuid>/pay` route 100%
- *     unchanged — bills already shipped to customer WhatsApp threads
- *     reference the long URL and depend on its exact behavior.
+ *   - Keeps the legacy `/api/billing-line-items/<uuid>/pay` route the one
+ *     place the link's behaviour lives — bills already shipped to customer
+ *     WhatsApp threads reference the long URL.
  *   - Centralizes the "slug is the access token" semantics here. The /pay
  *     route already documents "line-item ID is the access token".
  *
@@ -19,12 +19,13 @@
  *   Same-origin redirect → no host-spoofing surface, no risk of leaking
  *   the request's host header into the response. Vercel preserves the
  *   incoming Host on relative redirects. This is a deliberate divergence
- *   from `pay/route.ts`, which 302s to a Pesapal-hosted absolute URL.
+ *   from `pay/route.ts`, whose Pay answers 303 to a Pesapal-hosted absolute URL.
  *
- * Rate limit: delegates entirely to `/pay`'s existing 10-req/min/IP sliding
- * window. The customer browser consumes our 302, then issues a new request
- * to `/pay` from the same IP — one customer click = one /pay hit. Adding a
- * second limiter here would double-count and add no defense in depth.
+ * Rate limit: delegates entirely to `/pay`'s per-IP sliding windows
+ * (src/lib/payments/payment-link-limits.ts). The customer browser consumes
+ * our 302, then issues a new request to `/pay` from the same IP — one
+ * customer click = one /pay page view. Adding a second limiter here would
+ * double-count and add no defense in depth.
  *
  * Cache-Control: no-store on every response (302 / 404 / 400 / 500), as on
  * `pay/route.ts` — defends against any intermediate proxy caching the slug

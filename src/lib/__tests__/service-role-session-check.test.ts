@@ -15,6 +15,13 @@
  *   - "unreleased": middleware answers 404 before any session check
  *     (src/lib/mgm/released-routes.ts). Releasing it means moving it to
  *     "session" or "public" first.
+ *   - "worker": an application job's route (RFC #398 § 5), on WORKER_ROUTES
+ *     (src/lib/runtime/worker-routes.ts), which middleware lets through with
+ *     no session; it calls schedulerRefusal (the scheduler's header secret)
+ *     before anything privileged, then leases one run and acts for that
+ *     run's worker. Its reason says what it reaches and why. A route on
+ *     WORKER_ROUTES is listed with this kind and no other, and an entry of
+ *     this kind is on WORKER_ROUTES.
  *
  * "Reaches" follows the whole import graph of src/: `@/` and relative
  * imports, re-exports and import() are resolved, and type-only imports are
@@ -41,6 +48,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import * as path from "node:path";
 import ts from "typescript";
 import { NextRequest } from "next/server";
+import { WORKER_ROUTES, isWorkerRoute } from "@/lib/runtime/worker-routes";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const SRC = path.join(REPO_ROOT, "src");
@@ -112,6 +120,16 @@ const MODULES: Record<string, Module> = {
     reason:
       "Registers the synthetic factory into meteringProviders when MGM_METERING_FIXTURES is on; the factory reads no credentials and runs only through that registry, which is tracked by name.",
   },
+  "src/lib/examples/flat-rate/provider-plugin.ts": {
+    privilegedExports: [],
+    reason:
+      "The plugin tutorial's example (docs/build/tutorial.md). Registers the flat-rate factory into meteringProviders; the factory reads no credentials and ignores the client it is handed, and it runs only through that registry, which is tracked by name. Nothing loads the plugin but the tests under src/lib/examples/__tests__; if PLATFORM_PLUGINS comes to list it, this reason still holds.",
+  },
+  "src/lib/examples/flat-rate/usage-estimate-plugin.ts": {
+    privilegedExports: ["UsageEstimatePlugin"],
+    reason:
+      "The plugin tutorial's example. UsageEstimatePlugin binds meteringProviders to the request's client in whatever scope loads it, as MeteringPlugin does, so a read through it can build a bundled provider. Nothing loads it but the files under src/lib/examples/__tests__: the example's composer (compose-usage-estimate.ts) after authorizeOrganization (getUser), and lifecycle.test.ts and isolation.test.ts directly, into scopes they open on fake clients; a file outside the tests that imports it inherits the privilege and is listed here or in ENTRIES.",
+  },
   "src/lib/organization-directory/surface-plugin.ts": {
     privilegedExports: [],
     reason:
@@ -146,6 +164,36 @@ const MODULES: Record<string, Module> = {
     privilegedExports: [],
     reason:
       "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
+  },
+  "src/lib/notifying/surface-plugin.ts": {
+    privilegedExports: [],
+    reason:
+      "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
+  },
+  "src/lib/monitoring/surface-plugin.ts": {
+    privilegedExports: [],
+    reason:
+      "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
+  },
+  "src/lib/site-checks/surface-plugin.ts": {
+    privilegedExports: [],
+    reason:
+      "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
+  },
+  "src/lib/erpnext/surface-plugin.ts": {
+    privilegedExports: [],
+    reason:
+      "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
+  },
+  "src/lib/erpnext/infrastructure/connection-secret.ts": {
+    privilegedExports: "all",
+    reason:
+      "Decrypts the ERPNext connection's API secret (fn_erpnext_connection_secret) and records a connection test's result (fn_erpnext_connection_verified) on the service role; it authorizes nothing itself, so its only importer is composeErpnext, which makes the store after authorizeOrganization (getUser) and the plugin gate.",
+  },
+  "src/lib/erpnext/compose.ts": {
+    privilegedExports: [],
+    reason:
+      "composeErpnext runs authorizeOrganization (getUser) and the plugin gate before it makes the service store (infrastructure/connection-secret.ts) and loads ErpnextPlugin with it; ErpnextPlugin builds nothing privileged itself, it is handed the store. Its other exports pass nothing on. If ErpnextPlugin comes to build the store or a service client itself, list it here.",
   },
   "src/lib/metering/compose.ts": {
     privilegedExports: ["MeteringPlugin"],
@@ -281,6 +329,8 @@ const SESSION_CHECKS = new Set([
   "composeCommunityManagement",
   "composeMetering",
   "composeOperations",
+  "composeNotifying",
+  "composeErpnext",
   "composePayments",
   "composeTenantApp",
   // src/lib/auth/access.ts: getUser() and the caller's role rows.
@@ -299,7 +349,8 @@ const SESSION_CHECKS = new Set([
 type Entry =
   | { kind: "session"; reason: string }
   | { kind: "public"; path: string; reason: string }
-  | { kind: "unreleased"; path: string; reason: string };
+  | { kind: "unreleased"; path: string; reason: string }
+  | { kind: "worker"; path: string; reason: string };
 
 const ENTRIES: Record<string, Entry> = {
   // ── Pages and layouts ────────────────────────────────────────────────────
@@ -388,6 +439,11 @@ const ENTRIES: Record<string, Entry> = {
     reason:
       "currentUserCanAccessMicrogrid answers 403 before any stored secret is decrypted, and saveEmsConfigForMicrogrid asks it again before the service-role save.",
   },
+  "src/app/api/microgrids/[id]/investigations/[operationId]/assist/route.ts": {
+    kind: "session",
+    reason:
+      "getUser() answers 401, an agent client 403 and composeOperations (authorizeOrganization, getUser) 401, 403 or 409 before hostContext is issued from a getUser()-backed access read and hostReadPort made for the microgrid's organization; every read of the port asks the assistant plugin's gate for it first, and the route reaches no service-role call of its own.",
+  },
   "src/app/api/microgrids/[id]/openems-backend/discover/route.ts": {
     kind: "session",
     reason: "currentUserCanAccessMicrogrid answers 403 before getMicrogridEmsConfig.",
@@ -424,6 +480,11 @@ const ENTRIES: Record<string, Entry> = {
   "src/app/api/communities/[id]/invoice-preview/route.ts": {
     kind: "session",
     reason: "currentUserCanAccessOrg answers 403 before the service-role logo read.",
+  },
+  "src/app/api/organizations/[id]/notifying/test-send/route.ts": {
+    kind: "session",
+    reason:
+      "composeNotifying (authorizeOrganization, getUser) answers 401 or 403, and Notifying's gate 409 or 503, and fn_notifying_test_send, with the caller's own client, counts the send and answers the caller's own address (429 past the day's limit), before the service client is created for the channel's send, which decrypts the organization's mail sender inside sendNotice.",
   },
   "src/app/api/organizations/[id]/email-sender/route.ts": {
     kind: "session",
@@ -475,7 +536,7 @@ const ENTRIES: Record<string, Entry> = {
     kind: "public",
     path: "/api/billing-line-items/12345678-1234-1234-1234-123456789012/pay",
     reason:
-      "The customer's payment redirect; the line-item id is the bearer token, with a UUID check and a per-IP rate limit.",
+      "The customer's payment link: the GET shows the bill's amount, currency and period, read with enumerated columns and nothing about the tenant, and the POST its Pay button sends starts the checkout through the Payments capability. The line-item id is the bearer token, with a UUID check and a per-IP rate limit on each.",
   },
   "src/app/p/[slug]/route.ts": {
     kind: "public",
@@ -504,6 +565,27 @@ const ENTRIES: Record<string, Entry> = {
     kind: "public",
     path: "/api/payments/reconcile-worker",
     reason: "The scheduled retry worker; it requires the worker secret header.",
+  },
+
+  // ── Worker routes (RFC #398 § 5, WORKER_ROUTES) ──────────────────────────
+  "src/app/api/workers/notifying-deliver/route.ts": {
+    kind: "worker",
+    path: "/api/workers/notifying-deliver",
+    reason:
+      "Notifying's delivery job (RFC #454 § 5.2): after schedulerRefusal it builds the service client, the job's database identity (RFC #398 open question 1, option (a)), leases one run and calls only Notifying's worker functions, each granted to service_role alone and checking that run's live lease. It hands the client to each notice channel, whose email channel decrypts the organization's mail password inside sendNotice; it reads no site and decrypts no OpenEMS credential.",
+  },
+  "src/app/api/workers/monitoring-evaluate/route.ts": {
+    kind: "worker",
+    path: "/api/workers/monitoring-evaluate",
+    reason:
+      "Monitoring's scheduled check (RFC #454 § 5.1). It checks the scheduler's secret first, leases one run of its worker, and then, on the service role, reads each due microgrid's present values through Metering's site reader, which decrypts the microgrid's stored OpenEMS credential and, only while the microgrid's meter voltage rule runs (meterDetectorRuns), reads the microgrid's time zone and the meters linked to a tenant that day, by device id only (getHouseMeterIds), and writes incidents through Monitoring's lease-checked worker functions. It takes no id from its request: the microgrids are those fn_monitoring_due names, of organizations with Monitoring on.",
+  },
+
+  "src/app/api/workers/erpnext-sync/route.ts": {
+    kind: "worker",
+    path: "/api/workers/erpnext-sync",
+    reason:
+      "The ERPNext plugin's job (RFC #494 § 4.4). It checks the scheduler's secret first, leases one run of its worker, and then, on the service role, reads each due organization's issued invoices and customer accounts through billing's and community management's readers (filtered to the organization in the query), decrypts the organization's ERPNext secret through fn_erpnext_connection_secret bound to the connection version, address and key the run read, and records postings through the job's lease-checked worker functions. It takes no id from its request: the organizations are those fn_erpnext_sync_due names, with ERPNext on and a verified connection.",
   },
 
   // ── Unreleased routes (404 in middleware) ────────────────────────────────
@@ -740,6 +822,24 @@ describe("pages and routes that reach the service role or a stored credential", 
     const called = calls(parse(path.join(REPO_ROOT, file)));
     expect([...called].filter((name) => SESSION_CHECKS.has(name))).not.toEqual([]);
   });
+
+  // Plain loops, not it.each, so the checks stay a test whatever the number
+  // of worker routes: an empty table would run no test at all.
+  it("lists each worker entry's file at its WORKER_ROUTES path, checking the scheduler's secret", () => {
+    for (const [file, entry] of Object.entries(ENTRIES)) {
+      if (entry.kind !== "worker") continue;
+      expect(isWorkerRoute(entry.path), `${file}: ${entry.path} is on WORKER_ROUTES`).toBe(true);
+      expect(file, entry.path).toBe(`src/app${entry.path}/route.ts`);
+      expect(calls(parse(path.join(REPO_ROOT, file))).has("schedulerRefusal"), `${file} calls schedulerRefusal`).toBe(true);
+    }
+  });
+
+  it("lists a route on WORKER_ROUTES with the worker kind, and no other route with it", () => {
+    for (const route of WORKER_ROUTES) {
+      const file = `src/app${route.path}/route.ts`;
+      expect(ENTRIES[file], file).toMatchObject({ kind: "worker", path: route.path });
+    }
+  });
 });
 
 // The middleware half: public entries get through with no session, and
@@ -781,5 +881,12 @@ describe("middleware treatment of the listed paths", () => {
     )
   )("%s (%s) is not released", async (_file, pathname) => {
     expect((await middlewareStatus(pathname)).status).toBe(404);
+  });
+
+  it("lets each worker entry's path through without a session", async () => {
+    for (const [file, entry] of Object.entries(ENTRIES)) {
+      if (entry.kind !== "worker") continue;
+      expect(await middlewareStatus(entry.path), file).toEqual({ status: 200, location: null });
+    }
   });
 });

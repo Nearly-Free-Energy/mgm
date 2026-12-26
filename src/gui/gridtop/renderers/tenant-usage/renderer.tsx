@@ -4,7 +4,10 @@
  * Gridtop's renderers for `tenant.usage-month@1` and `tenant.usage-day@1`, a
  * tenant's use of their unit (RFC mgm#197 § 4), loaded on their own by
  * ./index.tsx: the month as a calendar of days and the day as bars and a
- * list of hours, each between its previous and next steps. They print the
+ * list of hours, each between its previous and next steps, with the total
+ * once, after them: the conformance checks want a total after the rows it
+ * sums (src/lib/gui/conformance/views.tsx), and a second copy above them
+ * was the page saying it twice (#238). They print the
  * text the server formatted, format nothing, and write only through
  * kit.act. A model whose ext they cannot read, or whose rows do not match
  * its days or hours one to one, is drawn by the kit's view instead.
@@ -29,8 +32,19 @@ import { Steps, TotalLine, UsageFrame } from "./parts";
 /** Every href the ext placed, so the controls leave out a model link to the same page. */
 const placedOf = (...hrefs: (string | null | undefined)[]) => new Set(hrefs.filter((h): h is string => typeof h === "string"));
 
+/**
+ * True when the model is the page's own view, so the window bar shows its
+ * title (the period) and the steps leave it out (Steps' `inBar`). A view
+ * drawn inside another page keeps its heading.
+ */
+function useOwnPage(model: { view: string }, kit: GuiKit): boolean {
+  const page = kit.useView();
+  return page.view === model.view || page.model?.view === model.view;
+}
+
 function UsageMonth({ read, kit }: { read: Joined<MonthExt>; kit: GuiKit }) {
   const { model, ext, rowOf } = read;
+  const own = useOwnPage(model, kit);
   const placed = placedOf(ext.previous?.href, ext.next?.href, ...ext.days.map((d) => d.href));
   return (
     <UsageFrame
@@ -39,10 +53,10 @@ function UsageMonth({ read, kit }: { read: Joined<MonthExt>; kit: GuiKit }) {
       read={ext}
       placed={placed}
       kit={kit}
-      steps={<Steps label="Months" heading={ext.title} previous={ext.previous} next={ext.next} kit={kit} />}
+      steps={<Steps label="Months" heading={ext.title} previous={ext.previous} next={ext.next} inBar={own} kit={kit} />}
     >
+      <MonthCalendar ext={ext} rowOf={rowOf} kit={kit} />
       {model.body.totals && <TotalLine totals={model.body.totals} />}
-      <MonthCalendar ext={ext} rowOf={rowOf} totals={model.body.totals} kit={kit} />
       <MonthLegend ext={ext} />
     </UsageFrame>
   );
@@ -50,6 +64,7 @@ function UsageMonth({ read, kit }: { read: Joined<MonthExt>; kit: GuiKit }) {
 
 function UsageDay({ read, kit }: { read: Joined<DayExt>; kit: GuiKit }) {
   const { model, ext, rowOf } = read;
+  const own = useOwnPage(model, kit);
   const placed = placedOf(ext.previous?.href, ext.next?.href, ext.month.href);
   return (
     <UsageFrame
@@ -61,7 +76,7 @@ function UsageDay({ read, kit }: { read: Joined<DayExt>; kit: GuiKit }) {
       steps={
         <div className="gt:flex gt:flex-col gt:items-center gt:gap-1">
           <div className="gt:w-full">
-            <Steps label="Days" heading={ext.title} previous={ext.previous} next={ext.next} kit={kit} />
+            <Steps label="Days" heading={ext.title} previous={ext.previous} next={ext.next} inBar={own} kit={kit} />
           </div>
           <kit.Link
             href={ext.month.href}
@@ -73,9 +88,9 @@ function UsageDay({ read, kit }: { read: Joined<DayExt>; kit: GuiKit }) {
         </div>
       }
     >
-      {model.body.totals && <TotalLine totals={model.body.totals} />}
       <HourBars hours={ext.hours} />
-      <HourTable ext={ext} rowOf={rowOf} columns={model.body.columns} totals={model.body.totals} />
+      <HourTable ext={ext} rowOf={rowOf} columns={model.body.columns} />
+      {model.body.totals && <TotalLine totals={model.body.totals} />}
     </UsageFrame>
   );
 }

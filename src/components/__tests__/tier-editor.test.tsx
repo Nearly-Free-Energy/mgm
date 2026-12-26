@@ -95,7 +95,30 @@ describe("TierEditor", () => {
     expect(bannerEl).toBeTruthy();
   });
 
+  // #238: the banner's h3 title sits under the h2 "Rate schedule", never before it.
+  it("places the banner's h3 after the Rate schedule h2", () => {
+    renderEditor();
+    const h2 = screen.getByRole("heading", { level: 2, name: "Rate schedule" });
+    const h3 = screen.getByRole("heading", {
+      level: 3,
+      name: "Rate changes apply to future periods only.",
+    });
+    expect(
+      h2.compareDocumentPosition(h3) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   // (b) Editing a tier price updates the sample preview total
+  // Sentence case, as every other control and heading is (#238).
+  it("labels its heading, controls and fields in sentence case", () => {
+    renderEditor();
+    expect(screen.getByRole("heading", { name: "Rate schedule" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add tier" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save rate schedule" })).toBeTruthy();
+    expect(screen.getByText("Service charge (UGX)")).toBeTruthy();
+    expect(screen.getByText("Tax rate (%)")).toBeTruthy();
+  });
+
   it("(b) updates the sample preview total when a tier rate changes", async () => {
     renderEditor();
 
@@ -137,7 +160,7 @@ describe("TierEditor", () => {
 
     renderEditor();
 
-    const saveButton = screen.getByRole("button", { name: /Save Rate Schedule/i });
+    const saveButton = screen.getByRole("button", { name: "Save rate schedule" });
     fireEvent.click(saveButton);
 
     await waitFor(() => {
@@ -181,7 +204,7 @@ describe("TierEditor", () => {
       ],
     } as unknown as RateSchedule;
     renderEditor(loaded);
-    fireEvent.click(screen.getByRole("button", { name: /Save Rate Schedule/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Save rate schedule" }));
     await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
 
     const body = JSON.parse((fetchSpy.mock.calls[0][1] as RequestInit).body as string);
@@ -204,7 +227,7 @@ describe("TierEditor", () => {
 
     renderEditor(scheduleWithGap);
 
-    const saveButton = screen.getByRole("button", { name: /Save Rate Schedule/i });
+    const saveButton = screen.getByRole("button", { name: "Save rate schedule" });
     fireEvent.click(saveButton);
 
     await waitFor(() => {

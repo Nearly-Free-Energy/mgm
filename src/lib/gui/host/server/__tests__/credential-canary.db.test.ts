@@ -36,6 +36,7 @@ import {
   createTestUser,
   LOCAL_SUPABASE_URL,
   mintServiceRoleJwt,
+  runAsDatabaseOwner,
   serviceClient,
   shouldSkip,
   type TestUser,
@@ -68,9 +69,11 @@ import {
   NOWHERE,
   OPENEMS_PATHS,
   ROW_KEY,
+  OWNER_ONLY_TABLES,
   prepareEveryAction,
   repeatedCanaryIds,
   seedCanaries,
+  seedCanaryIncident,
   seedCanaryOperation,
   TENANT_METER_COMPONENT,
   type Canary,
@@ -106,6 +109,10 @@ const IDS: CanaryIds = {
   edgeId: "e7400000-0000-4000-800c-000000000001",
   deviceId: "e7400000-0000-4000-800b-000000000001",
   operationId: "e7400000-0000-4000-800e-000000000001",
+  incidentId: "e7400000-0000-4000-800f-000000000001",
+  erpnextPostingId: "e7400000-0000-4000-8010-000000000001",
+  checkRunId: "e7400000-0000-4000-8011-000000000001",
+  checkResultId: "e7400000-0000-4000-8012-000000000001",
   unitIds: [1, 2, 3, 4, 5, 6].map((n) => `e7400000-0000-4000-8003-00000000000${n}`),
 };
 const MICROGRIDS = canaryMicrogrids(IDS);
@@ -175,10 +182,34 @@ beforeAll(async () => {
   vi.stubEnv("SUPABASE_INTERNAL_URL", "");
   for (const name of ["MGM_OPENEMS_MICROGRID_ID", "MGM_OPENEMS_URL", "MGM_OPENEMS_USERNAME", "MGM_OPENEMS_PASSWORD"]) vi.stubEnv(name, "");
   vi.stubEnv("OPENEMS_KEYCLOAK_TOKEN_URLS", "");
+  // The canary backend is NOWHERE, a localhost address, which the backend URL
+  // check (src/lib/openems/backend-url.ts) lets through only with this
+  // development opt-in; without it no request carrying a decrypted credential
+  // would be sent, and the Authorization checks below would find none.
+  vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", "1");
   await cleanup();
   const svc = await serviceClient();
   canaries = await seedCanaries(svc, IDS);
   seedCanaryOperation(IDS);
+  seedCanaryIncident(IDS);
+  // Ask the assistant is prepared only while the assistant plugin is on for the organization (its
+  // available() refuses before prepare otherwise), and the plugin is off without a row. The canary
+  // prepares every action, so the organization has it on. The step it then shows is the one
+  // ASSISTED_RUN_DESTINATION selects: today the "nothing is sent" step, which names no provider. The
+  // provider's form (its facts and retention warnings) is scanned directly in
+  // src/lib/assistant-models/__tests__/credential-canary.test.ts. If the action stops depending on the
+  // plugin's state, drop this.
+  const assistantOn = await svc
+    .from("mgm_plugins")
+    .upsert({ org_id: IDS.orgId, plugin_name: "assistant", version: "0.1.0", enabled: true }, { onConflict: "org_id,plugin_name" });
+  if (assistantOn.error) throw new Error(`[fixture] assistant plugin: ${assistantOn.error.message}`);
+  // ERPNext is off without a row too; on, its mapping view loads (its loader calls the canary's
+  // books, an address nothing answers on), the selection's and the retry's prepares run, and its
+  // watcher reports the canary's blocked posting.
+  const erpnextOn = await svc
+    .from("mgm_plugins")
+    .upsert({ org_id: IDS.orgId, plugin_name: "erpnext", version: "0.1.0", enabled: true }, { onConflict: "org_id,plugin_name" });
+  if (erpnextOn.error) throw new Error(`[fixture] erpnext plugin: ${erpnextOn.error.message}`);
   manager = await createTestUser({ email: EMAIL, role: "org_manager", scopeId: IDS.orgId });
   // An invitation not yet accepted, as the invite route makes one: an
   // account whose address is not confirmed, with its role.
@@ -266,6 +297,17 @@ const scanAll = (results: { output: string }[]) => () => results.forEach((r) => 
 /** A canary read back as a loader with the service role could: the stored row, decrypted. */
 async function decrypted(c: Canary): Promise<string> {
   const svc = await serviceClient();
+  if (OWNER_ONLY_TABLES.has(c.table)) {
+    // No API role reads the table, so the owner does, in one statement.
+    const read = runAsDatabaseOwner(
+      `SELECT public.fn_ems_decrypt_secret(${c.field}) AS plaintext FROM public.${c.table} WHERE ${ROW_KEY[c.table] ?? "id"} = '${c.rowId}'`,
+    );
+    if (!read.ok) throw new Error(`[self-test] read ${c.column}: ${read.output}`);
+    const parsed = JSON.parse(read.stdout) as { plaintext: string }[] | { rows?: { plaintext: string }[] };
+    const rows = Array.isArray(parsed) ? parsed : (parsed.rows ?? []);
+    if (rows.length !== 1) throw new Error(`[self-test] read ${c.column}: ${rows.length} rows`);
+    return rows[0].plaintext;
+  }
   const { data: row, error: readError } = await svc.from(c.table).select(c.field).eq(ROW_KEY[c.table] ?? "id", c.rowId).single();
   if (readError) throw new Error(`[self-test] read ${c.column}: ${readError.message}`);
   const stored = (row as unknown as Record<string, unknown>)[c.field];

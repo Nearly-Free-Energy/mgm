@@ -18,6 +18,7 @@ import {
   mapRlsError,
   readOptionalString,
   requireScopedAccess,
+  lookupOrganization,
   UUID_RE,
 } from "./shared";
 import {
@@ -226,7 +227,11 @@ export async function createMicrogridOperation(
 
   // Preserve the route contract: a missing/inaccessible parent community is
   // a 403 because organization resolution cannot distinguish the two cases.
-  const orgId = await repo.getCommunityOrganizationId(parsed.data.communityId);
+  const lookup = await lookupOrganization("community", () =>
+    repo.getCommunityOrganizationId(parsed.data.communityId)
+  );
+  if (!lookup.ok) return lookup;
+  const orgId = lookup.value;
   if (!orgId) {
     return accessDenied("Not authorized to add microgrids to this community.");
   }
@@ -333,7 +338,9 @@ export async function updateMicrogridOperation(
   const parsed = parseUpdateInput(body);
   if (!parsed.ok) return parsed;
 
-  const resolved = await repo.getMicrogridOrganization(id);
+  const lookup = await lookupOrganization("microgrid", () => repo.getMicrogridOrganization(id));
+  if (!lookup.ok) return lookup;
+  const resolved = lookup.value;
   if (!resolved) {
     return accessDenied("Not authorized to update this microgrid.");
   }

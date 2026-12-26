@@ -10,10 +10,9 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Chip } from "@/components/ui/chip";
 import { Currency } from "@/components/format/currency";
-import { LocalDate } from "@/components/format/local-date";
+import { CALENDAR_DAY_OPTS, LocalDate } from "@/components/format/local-date";
 
 /** `effective_from` and the savings start dates are calendar days, not instants. */
-const CALENDAR_DAY = { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" } as const;
 
 const SELECT_CLASS =
   "rounded-md border border-border bg-card px-2 py-1.5 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50";
@@ -203,7 +202,7 @@ function TariffVersions({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm text-foreground">
                     <span>
-                      From <LocalDate value={version.effective_from} opts={CALENDAR_DAY} />
+                      From <LocalDate value={version.effective_from} opts={CALENDAR_DAY_OPTS} />
                     </span>
                     {state === "in-force" && <Chip tone="success">In force</Chip>}
                     {state === "scheduled" && <Chip tone="neutral">Scheduled</Chip>}

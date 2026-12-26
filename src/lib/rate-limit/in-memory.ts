@@ -1,10 +1,12 @@
 /**
  * in-memory.ts — Map-based per-instance rate limiter.
  *
- * `checkRateLimit` is the shared default limiter. Used by GET
- * /api/billing-line-items/[id]/pay (#202 / D16) to defend against scraping
- * of the public redirect endpoint (10 req/min/IP per Vercel instance), and
- * by the sign-in link, bootstrap and resend-invite routes.
+ * `checkRateLimit` is the shared default limiter. Used by POST
+ * /api/billing-line-items/[id]/pay (#202 / D16, #219) to defend against
+ * scraping of the public payment link's Pay (10 req/min/IP per Vercel
+ * instance), and by the sign-in link, bootstrap and resend-invite routes.
+ * The link's page views have a store of their own
+ * (src/lib/payments/payment-link-limits.ts).
  *
  * `createRateLimiter` gives a caller a limiter with its own store, so keys
  * another caller adds can never evict its keys. The default store is capped,

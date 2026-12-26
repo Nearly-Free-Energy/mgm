@@ -88,7 +88,7 @@ function asReceived(loaded: LoadedModel<"collection">, attached: ModelOf<"collec
 }
 
 /** A tile another plugin attaches, as the host lists it (billing.current-periods). */
-const TILE = { view: "billing.current-periods", title: "Current billing periods", href: `/billing?org=${ORG}`, hint: "tile" } as const;
+const TILE = { view: "billing.current-periods", title: "Latest billing periods", href: `/billing?org=${ORG}`, hint: "tile" } as const;
 
 export const TODAY_EXAMPLES: readonly ModelOf<"collection">[] = [
   asReceived(TODAY_LOADED_EXAMPLES[0], [TILE]),

@@ -3,7 +3,8 @@
 /**
  * The month as a calendar: a week to a row, Monday first, each day up to
  * today a link to its day with the figure the server formatted, shaded by
- * its tier, then the total again below the rows, and a key to the shading.
+ * its tier, and a key to the shading. The total is printed once, after the
+ * calendar (TotalLine in ./parts.tsx, placed by ./renderer.tsx; #238).
  *
  * Weeks start on Monday: the ext's firstWeekday counts from Monday, and the
  * pilot's audience reads Monday weeks. A week start for the locale would be
@@ -15,7 +16,6 @@
  * meter" with no fill; a future day prints its number alone and links
  * nowhere.
  */
-import type { Value } from "@/lib/gui/contract";
 import type { GuiKit } from "@/lib/gui/contract-react";
 import { cls, type MonthDay, type MonthExt, type Row, type UsageState } from "./ext";
 import { Figure } from "./parts";
@@ -123,8 +123,8 @@ export function weeksOf(ext: MonthExt): (MonthDay | null)[][] {
   return weeks;
 }
 
-export function MonthCalendar(props: { ext: MonthExt; rowOf(key: string): Row | undefined; totals: Record<string, Value> | undefined; kit: GuiKit }) {
-  const { ext, rowOf, totals, kit } = props;
+export function MonthCalendar(props: { ext: MonthExt; rowOf(key: string): Row | undefined; kit: GuiKit }) {
+  const { ext, rowOf, kit } = props;
   // Positioned as well as scrolling, so the caption and weekday names kept
   // for screen readers are placed inside this box and cannot widen the page.
   return (
@@ -152,19 +152,6 @@ export function MonthCalendar(props: { ext: MonthExt; rowOf(key: string): Row | 
             </tr>
           ))}
         </tbody>
-        {totals?.usage && (
-          <tfoot>
-            <tr>
-              <th scope="row" colSpan={7} className="gt:pt-2 gt:text-start gt:font-normal">
-                <span className="gt:flex gt:flex-wrap gt:items-baseline gt:gap-x-2">
-                  <span className="gt:text-dense gt:text-muted-foreground">Total</span>
-                  <Figure value={totals.usage} size="dense" />
-                  {totals.note && <span className="gt:text-dense gt:text-muted-foreground">{totals.note.text}</span>}
-                </span>
-              </th>
-            </tr>
-          </tfoot>
-        )}
       </table>
     </div>
   );

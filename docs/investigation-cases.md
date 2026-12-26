@@ -16,8 +16,8 @@ One disposable installation with `MGM_METERING_FIXTURES` on (docs/setup.md, "Syn
 |---|---|
 | `SITE_FIXTURE_SEED` | `mgm-fixture-site-v1` |
 | Resolution | 5 minutes |
-| Organization A | `00000000-0000-4000-8000-0000000c00a0`. On: community management, metering, billing, payments, Pesapal, and the operations plugin once A2 adds it (turned on if it ships off by default). Off: the tenant app and the assistant; A3's agent arm turns the assistant on here |
-| Organization B | `00000000-0000-4000-8000-0000000c00b0`, for case C14. On: community management and the operations plugin. Off: metering and every plugin that depends on it (billing, payments, Pesapal, the tenant app), since Settings → Plugins refuses to turn metering off while a dependent is on (`validatePluginToggle`), and the assistant |
+| Organization A | `00000000-0000-4000-8000-0000000c00a0`. On: community management, metering, billing, payments, Pesapal, and the operations plugin once A2 adds it (turned on if it ships off by default). Off: the tenant app, the assistant, Notifying and Monitoring; A3's agent arm turns the assistant on here |
+| Organization B | `00000000-0000-4000-8000-0000000c00b0`, for case C14. On: community management and the operations plugin. Off: metering and every plugin that depends on it (billing, payments, Pesapal, the tenant app, Monitoring), since Settings → Plugins refuses to turn metering off while a dependent is on (`validatePluginToggle`), and the assistant and Notifying |
 | One community per organization | `…0000000c00a1` and `…0000000c00b1` |
 | Microgrid *nn* (01 to 14, hexadecimal) | `00000000-0000-4000-8000-0000000c00nn`; microgrid 0a is organization B's, all others organization A's |
 | Time zone | `Africa/Kampala`, except microgrid 02 (`Europe/London`) and microgrid 06 (`Not/AZone`, stored as text; `openSiteQuery` falls back to UTC for a zone it cannot use) |
@@ -211,7 +211,9 @@ The manual baseline is the first of A3's three arms: an operator answering each 
 
 **Limits to record, not fix.** The Operations day view shows how many tenant meters were left out of the evening total, not which ones or why, and shows a refused read as a problem message. The manual arm therefore cannot name the meter in C09, C15, C17 or C23, and answers the refusal cases (C12–C14, C19, C20, C24) from that message. Those are results of the baseline, not defects in it.
 
-**Where it goes.** A comment on #133, or on A3's tracking issue once A3 is activated, with the commit and seed it ran on. Synthetic data only.
+**The answer form.** `npm run evaluation -- form` prints it: one row per case, with the minutes, the outcome, the role, the findings, the hypotheses and, filled by the scorer, the count of unsupported claims, each in the result's vocabulary. It has no column for notes: the claims and the figures they rest on stay with the scorer, since the records the form becomes are published. `docs/agent-evaluation.md` §10 says how it is imported.
+
+**Where it goes.** A comment on #133, or on A3's tracking issue once A3 is activated, with the commit and seed it ran on, as part of the evidence packet (`docs/agent-evaluation.md` §9). Synthetic data only.
 
 ## 6. A3's proposed acceptance, ratified
 

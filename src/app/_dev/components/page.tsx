@@ -103,7 +103,7 @@ export default function ComponentsDevPage() {
             onClick={() => setConfirmOpen(true)}
             className="inline-flex h-8 items-center rounded-md border border-destructive bg-card px-3.5 text-dense font-medium text-destructive hover:bg-destructive-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            Delete Period (opens dialog)
+            Delete period (opens dialog)
           </button>
           <ConfirmDialog
             open={confirmOpen}
@@ -122,7 +122,7 @@ export default function ComponentsDevPage() {
             onClick={() => setConfirmTypedOpen(true)}
             className="inline-flex h-8 items-center rounded-md border border-destructive bg-destructive-muted px-3.5 text-dense font-medium text-destructive-fg hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            Delete Microgrid (opens dialog)
+            Delete microgrid (opens dialog)
           </button>
           <ConfirmDialog
             open={confirmTypedOpen}

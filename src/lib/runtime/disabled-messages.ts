@@ -4,9 +4,10 @@ import type { MgmPluginName } from "@/lib/plugins/bundled";
  * Copy shown when a plugin is off. It is repeated, with the 409/503 policy
  * and the 503 wording in `MgmGate.check` (./gate.ts), by code that refuses without calling
  * the gate: the composers (`composeBilling`, `composeMetering`,
- * `composeCommunityManagement`, `composeOperations`), the capabilities'
- * re-checks before a write (`requirePlugin` in billing/, metering/ and
- * operations/capability.ts, `requireCommunityPlugin` in
+ * `composeCommunityManagement`, `composeOperations`, `composeNotifying`,
+ * `composeMonitoring`, `composeErpnext`), the capabilities' re-checks before
+ * a write (`requirePlugin` in billing/, metering/, operations/, notifying/,
+ * monitoring/ and erpnext/capability.ts, `requireCommunityPlugin` in
  * community-management/operations/shared.ts) and
  * the Payments checkout (`requirePlugins` in payments/capability.ts). If the
  * copy or the policy changes, change each of them too; the refusals are
@@ -36,4 +37,20 @@ export const DISABLED_MESSAGES: Readonly<Partial<Record<MgmPluginName, string>>>
   // OPERATIONS_DISABLED_MESSAGE in src/lib/operations/errors.ts repeats it.
   operations:
     "Investigations are turned off for this organization. An organization manager turns them on in Settings → Plugins; stored investigations are preserved.",
+  // Off by default, like the tenant app, so it says who turns it on.
+  // NOTIFYING_DISABLED_MESSAGE in src/lib/notifying/errors.ts repeats it.
+  notifying:
+    "Notifying is turned off for this organization. An organization manager turns it on in Settings → Plugins; subscriptions are preserved.",
+  // Off by default, like the tenant app, so it says who turns it on.
+  // MONITORING_DISABLED_MESSAGE in src/lib/monitoring/errors.ts repeats it.
+  monitoring:
+    "Monitoring is turned off for this organization. An organization manager turns it on in Settings → Plugins; rules and incidents are preserved.",
+  // Off by default, like the tenant app, so it says who turns it on.
+  // ERPNEXT_DISABLED_MESSAGE in src/lib/erpnext/refusals.ts repeats it.
+  erpnext:
+    "The ERPNext plugin is turned off for this organization. An organization manager turns it on in Settings → Plugins; the connection and the record of what was posted are preserved.",
+  // Off by default, like the tenant app, so it says who turns it on.
+  // SITE_CHECKS_DISABLED_MESSAGE in src/lib/site-checks/refusals.ts repeats it.
+  "site-checks":
+    "Site checks is turned off for this organization. An organization manager turns it on in Settings → Plugins; checklists, runs and photos are preserved and stay readable.",
 };

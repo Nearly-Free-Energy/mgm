@@ -2,7 +2,8 @@
 
 Thank you for helping. This guide covers the minimum to get a change merged.
 The reasons behind the rules are in `docs/operating-model.md` and
-`CLAUDE.md`.
+`CLAUDE.md`. Everyone taking part is asked to follow the
+[code of conduct](CODE_OF_CONDUCT.md).
 
 ## Setup
 
@@ -93,7 +94,8 @@ breaks these rules, so the maintainer who merges checks each one by hand
 
 | Item | What it proves |
 |---|---|
-| `Test` | type check, lint, database rehearsals, the full test suite, and a browser smoke test at 360 px |
+| `Test` | type check, lint, database rehearsals, the test suite except the `rls` project, a browser smoke test at 360 px, and the export-and-restore and fresh-install key checks |
+| `Database tests 1/2`, `Database tests 2/2` | the `rls` project: the database-backed suites that run one file at a time, split into two shards, each against a local Supabase of its own |
 | `CodeQL` (both entries) | static security analysis |
 | `Build` | the production build succeeds with no hosting provider and no secrets, and its first-load JavaScript, stylesheet and fonts stay within `scripts/budgets/limits.json` |
 | Verified signatures | every commit is cryptographically signed |

@@ -1,0 +1,8 @@
+{
+  "type": "error",
+  "error": {
+    "type": "api_error",
+    "message": "Internal server error; sk-ant-canary-0123456789abcdef"
+  },
+  "request_id": "req_011FixtureRequest"
+}

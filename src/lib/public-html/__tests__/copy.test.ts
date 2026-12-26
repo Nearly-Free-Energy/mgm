@@ -41,6 +41,7 @@ describe("public page copy", () => {
       for (const [at, text] of strings(PUBLIC_COPY[lang], lang)) {
         if (at.startsWith(`${lang}.paymentLink.tooManyTries.body.`)) continue;
         if (at === `${lang}.receipt.whatsappPrompt` || at === `${lang}.receipt.whatsappButton`) continue;
+        if (at === `${lang}.payPage.bill`) continue;
         expect(text, at).not.toMatch(/[{}]/);
       }
     }
@@ -52,6 +53,17 @@ describe("public page copy", () => {
       expect(whatsappPrompt.match(/\{\w+\}/g), lang).toEqual(["{name}"]);
       expect(whatsappButton.match(/\{\w+\}/g), lang).toEqual(["{number}"]);
     }
+  });
+
+  it("keeps the pay page's {period} exactly once, in every language", () => {
+    for (const lang of PUBLIC_LANGUAGES) {
+      expect(PUBLIC_COPY[lang].payPage.bill.match(/\{\w+\}/g), lang).toEqual(["{period}"]);
+    }
+  });
+
+  it("names the bill on the pay page as the checkout names it to the provider", () => {
+    // PaymentsCapability.billToDescription: `Utility bill for ${bill.periodLabel}`.
+    expect(PUBLIC_COPY.en.payPage.bill).toBe("Utility bill for {period}");
   });
 
   it("keeps the payment return page's English sentences as they were", () => {

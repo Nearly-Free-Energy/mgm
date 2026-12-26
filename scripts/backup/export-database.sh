@@ -48,7 +48,7 @@ usage() {
     "and the Supabase CLI migration history, plus manifest.json recording the" \
     "UTC start time of the export and of its data dump, the pg_dump and server" \
     "versions, and each file's size and SHA-256. Needs pg_dump and pg_dumpall of" \
-    "at least the server's major version." \
+    "the server's major version, neither older nor newer." \
     "" \
     "  --db-url-env NAME      Environment variable that holds the postgresql://" \
     "                         connection string, with any password percent-encoded" \
@@ -149,6 +149,21 @@ version_text() {
   local text=${1%%$'\n'*}
   text=${text//[!A-Za-z0-9._+() -]/}
   printf '%s' "${text:-unknown}"
+}
+
+# Prints the PostgreSQL major version in version text such as
+# "pg_dump (PostgreSQL) 17.6" or "17.6 (Ubuntu 17.6-1.pgdg24.04+1)": its first
+# number, or its first two before release 10, whose major versions had two
+# parts. Fails when the text holds no number.
+major_version() {
+  local re='([0-9]+)(\.([0-9]+))?'
+  [[ $1 =~ $re ]] || return 1
+  local major=$((10#${BASH_REMATCH[1]}))
+  if ((major < 10)) && [[ -n ${BASH_REMATCH[3]} ]]; then
+    printf '%s.%s' "$major" "$((10#${BASH_REMATCH[3]}))"
+  else
+    printf '%s' "$major"
+  fi
 }
 
 # --- Arguments ---------------------------------------------------------------
@@ -258,7 +273,7 @@ fi
 
 for program in pg_dump pg_dumpall; do
   command -v "$program" >/dev/null 2>&1 \
-    || die "$EXIT_PRECONDITION" "'$program' is not on PATH; install the PostgreSQL client programs, at least the database server's major version"
+    || die "$EXIT_PRECONDITION" "'$program' is not on PATH; install the PostgreSQL client programs of the database server's major version"
 done
 command -v sed >/dev/null 2>&1 || die "$EXIT_PRECONDITION" "'sed' is not on PATH"
 
@@ -328,6 +343,23 @@ fi
 pg_dump_version=$(pg_dump --version 2>/dev/null) \
   || die "$EXIT_PRECONDITION" "'pg_dump --version' failed"
 pg_dump_version=$(version_text "$pg_dump_version")
+pg_dumpall_version=$(pg_dumpall --version 2>/dev/null) \
+  || die "$EXIT_PRECONDITION" "'pg_dumpall --version' failed"
+pg_dumpall_version=$(version_text "$pg_dumpall_version")
+
+# The client programs must be of the server's major version, neither older
+# nor newer (#296). pg_dump refuses an older one itself, but a newer one dumps
+# without complaint and can write what the server's own version leaves out,
+# such as the pg_attver column option of Supabase's Postgres 17 image under
+# pg_dump 18, which the restore check then rejects. The server's version is
+# known only once connected, so it is compared after the first dump, below.
+client_major=$(major_version "$pg_dump_version") \
+  || die "$EXIT_PRECONDITION" "cannot read a version from 'pg_dump --version': $pg_dump_version"
+pg_dumpall_major=$(major_version "$pg_dumpall_version") \
+  || die "$EXIT_PRECONDITION" "cannot read a version from 'pg_dumpall --version': $pg_dumpall_version"
+if [[ $client_major != "$pg_dumpall_major" ]]; then
+  die "$EXIT_PRECONDITION" "pg_dump is PostgreSQL $client_major but pg_dumpall is PostgreSQL $pg_dumpall_major; install both client programs of the database server's major version"
+fi
 
 # --- Staging -----------------------------------------------------------------
 # Dumps are written to a private (0700) staging directory and moved into place
@@ -678,6 +710,25 @@ without_restrict_key() {
 }
 
 run_dump "initial migration history" dump_data "$history_first" --schema=supabase_migrations
+
+# Reads the server's version from the header pg_dump writes in a plain dump.
+dumped_from_version() {
+  awk '
+    /^-- Dumped from database version / {
+      sub(/^-- Dumped from database version /, "")
+      print
+      exit
+    }' "$1"
+}
+
+first_server_version=$(dumped_from_version "$history_first") \
+  || die "$EXIT_DUMP" "cannot read the initial migration history"
+first_server_version=$(version_text "$first_server_version")
+server_major=$(major_version "$first_server_version") \
+  || die "$EXIT_DUMP" "the first dump does not say which PostgreSQL version the server runs"
+if [[ $server_major != "$client_major" ]]; then
+  die "$EXIT_PRECONDITION" "the database server runs PostgreSQL $server_major but pg_dump and pg_dumpall are PostgreSQL $client_major; install the client programs of the server's major version, neither older nor newer, and export again"
+fi
 run_dump "roles" dump_roles "$work/roles.sql"
 run_dump "schema" dump_schema "$work/schema.sql" "$MANAGED_SCHEMAS" --exclude-schema="$MANAGED_SCHEMAS"
 # The rows in data.sql are those of the snapshot pg_dump takes when it starts,
@@ -702,12 +753,7 @@ fi
 # --- Manifest ----------------------------------------------------------------
 # Times are UTC from the export host's clock, to the second.
 
-server_version=$(awk '
-  /^-- Dumped from database version / {
-    sub(/^-- Dumped from database version /, "")
-    print
-    exit
-  }' "$work/data.sql")
+server_version=$(dumped_from_version "$work/data.sql")
 server_version=$(version_text "$server_version")
 
 printf -v manifest '{\n  "format": "%s",\n  "created_utc": "%s",\n  "data_dump_started_utc": "%s",\n  "pg_dump_version": "%s",\n  "server_version": "%s",\n  "files": [' \

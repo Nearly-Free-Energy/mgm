@@ -14,7 +14,7 @@
 //       typed: DELETE /api/edges/[id] refuses a request without it (428).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
@@ -48,7 +48,7 @@ describe("DeleteEntityButton preview errors", () => {
     const fetchMock = stubPreviewFailure();
     render(<DeleteEntityButton entity="edge" id={EDGE_ID} name="Pi" />);
 
-    fireEvent.click(screen.getByRole("button", { name: /delete edge/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete edge" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Edge not found.");
@@ -70,7 +70,7 @@ describe("DeleteEntityButton preview errors", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /delete edge/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete edge" }));
 
     await waitFor(() =>
       expect(onPreviewError).toHaveBeenLastCalledWith("Edge not found.")
@@ -93,7 +93,7 @@ describe("DeleteEntityButton preview errors", () => {
     );
     render(<DeleteEntityButton entity="microgrid" id={EDGE_ID} name="Kiwafu" />);
 
-    fireEvent.click(screen.getByRole("button", { name: /delete microgrid/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete microgrid" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(reason);
@@ -121,10 +121,10 @@ describe("DeleteEntityButton delete", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<DeleteEntityButton entity="microgrid" id={ID} name="Kiwafu" />);
 
-    fireEvent.click(screen.getByRole("button", { name: /delete microgrid/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete microgrid" }));
     const input = await screen.findByLabelText("Type microgrid name to confirm");
     fireEvent.change(input, { target: { value: "Kiwafu" } });
-    fireEvent.click(screen.getByRole("button", { name: "Delete microgrid" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete microgrid" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
@@ -151,9 +151,9 @@ describe("DeleteEntityButton delete", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<DeleteEntityButton entity="edge" id={EDGE_ID} name="Gateway 1" />);
 
-    fireEvent.click(screen.getByRole("button", { name: /delete edge/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete edge" }));
     const input = await screen.findByLabelText("Type edge name to confirm");
-    const confirm = screen.getByRole("button", { name: "Delete edge" }) as HTMLButtonElement;
+    const confirm = within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete edge" }) as HTMLButtonElement;
 
     // A wrong name keeps Confirm disabled, so no DELETE goes out.
     fireEvent.change(input, { target: { value: "Gateway 2" } });

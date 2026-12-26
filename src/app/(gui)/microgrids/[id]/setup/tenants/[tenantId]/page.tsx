@@ -13,6 +13,11 @@ import { TenantMeterSection } from "./tenant-meter-section";
 import { TenantAccessSection, type TenantAccessEntry } from "./tenant-access-section";
 import { TenantBillingTable, type BillingLineItemRow } from "./tenant-billing-table";
 import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages";
+import { PageTrail } from "@/lib/gui/host/client/view-boundary";
+import type { Tenant } from "@/lib/types/domain";
+import { loadTenantEditOptions } from "../tenant-edit-options";
+import { TenantEditButton } from "./tenant-edit-button";
+import { pickTenantEditFields } from "@/components/forms/tenant-edit-fields";
 
 // Setup > Tenants > [tenantId] — Tenant detail page (D3 / #54).
 //
@@ -22,7 +27,7 @@ import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages"
 //
 // Single stacked layout — no sub-tabs (confirmed design decision).
 // HierarchyNav is out-of-scope (D4 / #55 owns placement).
-// Editing tenant fields is deferred to a future ticket.
+// Edit tenant opens the same dialog as the Tenants list's row menu (#238 § 7).
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -38,14 +43,10 @@ type TenantDeviceRow = {
   devices: DeviceRow | null;
 };
 
-type TenantRow = {
-  id: string;
-  display_name: string | null;
-  primary_phone: string | null;
-  primary_email: string | null;
-  address_line1: string | null;
-  address_line2: string | null;
-  unit_label: string | null;
+// Every column, since the Edit dialog edits the whole record (tenants has
+// no column a staff reader may not see; MICROGRID_PUBLIC_COLUMNS is about
+// microgrids only).
+type TenantRow = Tenant & {
   tenant_devices: TenantDeviceRow[];
 };
 
@@ -64,9 +65,7 @@ export default async function TenantDetailPage({
   const { data: tenant, error: tenantError } = await supabase
     .from("tenants")
     .select(
-      `id, display_name, primary_phone, primary_email,
-       address_line1, address_line2, unit_label,
-       tenant_devices(role, devices(id, name, device_type, edges(id, name)))`,
+      `*, tenant_devices(role, devices(id, name, device_type, edges(id, name)))`,
     )
     .eq("id", tenantId)
     .eq("microgrid_id", microgridId)
@@ -180,13 +179,32 @@ export default async function TenantDetailPage({
     .reverse()
     .find((link) => link.effectiveTo === null)
     ?? null;
-  let currentMeterHasReadings = false;
+  // The opening-register prompt is for a meter nothing has started yet: no
+  // recorded reading and no bill. A meter the gateway already bills needs no
+  // register to be billed, because composeBilling bills a gateway meter's
+  // measured usage when no starting register is known
+  // (allowUsageOnlyReadings in src/lib/billing/compose.ts), and a bill with
+  // an end register starts the next one (generate.ts's start_kwh rule). If
+  // either stops being true, revisit this. Bills are counted by device,
+  // whichever tenant they were for: generate.ts finds a bill's start_kwh
+  // from the device's latest earlier end_kwh, not the tenant's, so a meter
+  // moved from one tenant to the next starts from the last bill's end
+  // register (#418 review). A count that cannot be read
+  // counts as none, so the prompt shows, as it did before (#238).
+  let currentMeterNeedsOpeningRegister = false;
   if (currentLink) {
-    const { count: readingCount } = await supabase
-      .from("meter_readings")
-      .select("id", { count: "exact", head: true })
-      .eq("device_id", currentLink.deviceId);
-    currentMeterHasReadings = (readingCount ?? 0) > 0;
+    const [{ count: readingCount }, { count: billCount }] = await Promise.all([
+      supabase
+        .from("meter_readings")
+        .select("id", { count: "exact", head: true })
+        .eq("device_id", currentLink.deviceId),
+      supabase
+        .from("billing_line_items")
+        .select("id", { count: "exact", head: true })
+        .eq("device_id", currentLink.deviceId),
+    ]);
+    currentMeterNeedsOpeningRegister =
+      (readingCount ?? 0) === 0 && (billCount ?? 0) === 0;
   }
 
   const devices = tenant.tenant_devices ?? [];
@@ -223,6 +241,11 @@ export default async function TenantDetailPage({
 
   // Resolve role + available unlinked consumption meters for P7 empty state (#139).
   const canManage = await currentUserCanAccessMicrogrid(supabase, microgridId);
+  // The Edit dialog's meter options, read only for someone who may edit.
+  // Null when a read failed: the page then offers no Edit.
+  const editOptions = canManage
+    ? await loadTenantEditOptions(supabase, microgridId, tenantId).catch(() => null)
+    : null;
 
   // Count unlinked consumption meters on this microgrid (sequential queries kept
   // simple to avoid dynamic .not("id","in",...) edge cases with empty arrays).
@@ -259,6 +282,10 @@ export default async function TenantDetailPage({
 
   return (
     <div className="space-y-6">
+      {/* The shell's context path ends at Tenants; this names the tenant after it (#238). */}
+      <PageTrail
+        crumbs={[{ label: tenant.display_name ?? "Unnamed tenant", href: `/microgrids/${microgridId}/setup/tenants/${tenant.id}` }]}
+      />
       {/* Back nav */}
       <div>
         <Link
@@ -267,10 +294,19 @@ export default async function TenantDetailPage({
         >
           ← Back to tenants
         </Link>
-        <div className="mt-2 flex items-center gap-3">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-lg font-semibold text-foreground">
             {tenant.display_name ?? "Unnamed tenant"}
           </h3>
+          {editOptions && (
+            <TenantEditButton
+              // Only the dialog's columns cross to the browser, whatever the tenants table gains (#418 review).
+              tenant={pickTenantEditFields(tenant)}
+              availableDevices={editOptions.availableDevices}
+              currentDeviceId={editOptions.currentDeviceId}
+              edgesSetupHref={`/microgrids/${microgridId}/setup/edges`}
+            />
+          )}
         </div>
       </div>
 
@@ -424,7 +460,7 @@ export default async function TenantDetailPage({
             link.effectiveTo === null && index === all.length - 1,
         }))}
         gaps={assignmentGaps}
-        hasReadings={currentMeterHasReadings}
+        needsOpeningRegister={currentMeterNeedsOpeningRegister}
         canManage={canManage}
         timezone={microgridTimezone}
       />

@@ -570,7 +570,7 @@ export const USAGE_REFUSAL_COPY = {
  */
 export const GENERATE_FROM_METERS_COPY = {
   closed: "Bills cannot be generated in a closed period.",
-  noTariff: "This microgrid has no rate schedule to bill with. Add one under Rate Schedule first.",
+  noTariff: "This microgrid has no rate schedule to bill with. Add one under Rate schedule first.",
   meters: "Could not read the meters right now. Nothing was changed. Try again shortly.",
   failed: "Bills could not be generated. Refresh the period to see its bills, and try again.",
   nothingToRead: "There is nothing to read from meters for this period.",

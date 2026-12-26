@@ -17,6 +17,10 @@ Run the entire stack in Docker. No Node.js, npm, or Supabase CLI required.
 |------|---------|---------|
 | Docker Desktop | 4.0+ | [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/) |
 
+Host ports `3000` (the app), `54321` (the API gateway) and `8025` (the mail
+catcher) must be free: `docker-compose.yml` fixes them. The dev path's local
+Supabase uses `54321` too, so stop one before starting the other.
+
 ### Quick Start
 
 ```bash
@@ -28,7 +32,14 @@ cd mgm
 Open [http://localhost:3000](http://localhost:3000) and sign in. MGM has no
 passwords (RFC #186): enter `admin@example.org`, choose **Email me a sign-in
 link**, then open the email in Mailpit at
-[http://localhost:8025](http://localhost:8025) and follow its link.
+[http://localhost:8025](http://localhost:8025), open its link and choose
+**Continue** on the page it opens.
+
+The first run builds the application's image and takes several minutes. The
+project's own run of this path on 5 December 2026 is recorded in
+[Dry run of the local paths](install/dry-run.md), with what it found: the
+image build can stop with `JavaScript heap out of memory`, and the migration
+job's log holds errors on a run that works (see *Limitations* below).
 
 ### Data persistence
 
@@ -37,6 +48,7 @@ link**, then open the email in Mailpit at
 | `docker compose stop` / `start` | Yes |
 | `docker compose down` | Yes (volume kept) |
 | `docker compose down -v` | **No** (fresh start) |
+| `docker compose down -v --rmi local` | **No**, and the image the script built is removed too |
 | `docker compose up --build` | Yes (images rebuilt, data kept) |
 
 ### Reset to fresh state
@@ -59,6 +71,14 @@ starts the stack. The manual commands do not copy it.
 - No sign-in for clients that are not a browser -- docker mode leaves
   Supabase Auth's OAuth server off, so the CLI and the assistant bridge cannot
   sign in. Use the dev path ([Clients that are not a browser](#clients-that-are-not-a-browser)).
+- No Supabase Vault, Storage, pg_cron or pg_net -- the stack runs plain
+  `postgres:15`, so the migration statements that use them fail and the rest
+  apply. `docker compose logs mgm-migrate` shows those `ERROR` lines on a run
+  that works. What depends on them is not available here: stored credentials
+  for OpenEMS or payments, invoice logos and the scheduled payment check. This
+  follows from the missing services; the dry run did not try these features
+  ([dry run](install/dry-run.md#found-not-fixed-here)). If
+  `docker-compose.yml` moves to a database image that has them, revisit this.
 
 ## Dev path (developer)
 
@@ -73,6 +93,12 @@ Runs local Supabase via CLI with hot reload and full dev tooling.
 | Docker Desktop | 4.0+ | [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/) |
 | Supabase CLI | 3.4+ (`package-lock.json` pins 3.4.0, which `npx supabase` runs; `./setup.sh` refuses an older global CLI) | `brew install supabase/tap/supabase` or [docs](https://supabase.com/docs/guides/cli/getting-started); upgrading from 2.x: [Upgrading to Supabase CLI 3](#upgrading-to-supabase-cli-3) |
 
+Host ports `3000` (the app) and `54321` to `54325` (the local Supabase; see
+[Local Supabase Services](#local-supabase-services)) must be free.
+`supabase/config.toml` names the project `mgm`, so a second checkout cannot
+run its own local Supabase beside the first without a `project_id` and ports
+of its own.
+
 ### Quick Start — Local Supabase (recommended)
 
 ```bash
@@ -85,9 +111,12 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000) and sign in. MGM has no
 passwords (RFC #186): enter `admin@example.org`, choose **Email me a sign-in
 link**, then open the email in the local mail catcher at
-[http://127.0.0.1:54324](http://127.0.0.1:54324) and follow its link. This
-needs `MGM_SMTP_URL` and `MGM_MAIL_FROM` in `.env.local`, which
-`.env.local.example` sets for the catcher.
+[http://127.0.0.1:54324](http://127.0.0.1:54324), open its link and choose
+**Continue** on the page it opens. Sign-in
+needs `MGM_SMTP_URL` and `MGM_MAIL_FROM`, and `./setup.sh` writes both to
+`.env.local`, pointing at the catcher, when it creates the file. It leaves an
+existing `.env.local` as it is: if yours was written before the script did
+this, copy the two lines from `.env.local.example`.
 
 **Already set up before the seed changed?** Your copied
 `supabase/migrations/00003_seed.sql` and your database still have the old
@@ -100,9 +129,9 @@ MGM_ALLOW_DEV_CREDENTIAL_KEY=1 supabase db reset
 ```
 
 `./setup.sh --force` also does both, but it rewrites `.env.local` as well,
-with only the Supabase keys, `MGM_APP_URL` and the OpenEMS defaults. That
-drops `MGM_SMTP_URL` and `MGM_MAIL_FROM`, which sign-in needs, and
-`SUPABASE_JWT_SECRET`, which the RLS tests need, so add them back after it.
+with only the Supabase keys, `MGM_APP_URL`, the mail catcher's two settings
+and the OpenEMS defaults. That drops anything else you added, such as
+`SUPABASE_JWT_SECRET`, which the RLS tests need, so add it back after it.
 On the Docker path, see *Reset to fresh state* above.
 
 `npm run dev` builds the interface's stylesheet once before it starts. While
@@ -181,7 +210,7 @@ Usage:
 
 **Docker mode:**
 1. Checks prerequisites (Docker, docker compose)
-2. Builds and starts 6 containers (Postgres, GoTrue, PostgREST, Kong, migrations, Next.js app)
+2. Builds and starts 7 containers (Postgres, GoTrue, PostgREST, Kong, a one-off migration job, the Next.js app, and the Mailpit mail catcher)
 3. Waits for the app to be ready
 4. Prints summary with URLs and credentials
 
@@ -210,11 +239,16 @@ OPENEMS_B2B_USERNAME=admin
 OPENEMS_B2B_PASSWORD=Icui4cyou
 ```
 
+Local mode also writes `MGM_OPENEMS_ALLOW_LOCALHOST=1`, so the seeded
+microgrid's OpenEMS backend URL (`http://localhost:8075`) is accepted; cloud
+mode does not, and docker mode sets it in `docker-compose.yml` instead
+("Runtime configuration" below).
+
 ## Runtime configuration
 
 MGM reads its deployment settings from the server environment **at request
-time**, so one build (a Vercel deployment or the published container image)
-can serve any installation. Nothing deployment-specific is baked into the
+time**, so one build (a Vercel deployment or a container image built from the
+`Dockerfile`) can serve any installation. Nothing deployment-specific is baked into the
 browser bundle or the image. The decision is recorded in
 `docs/adr/ADR-003-runtime-public-configuration.md`.
 
@@ -228,10 +262,19 @@ browser bundle or the image. The decision is recorded in
 | `MGM_SMTP_URL` | for sign-in by email | no | The deployment's own mail server (RFC #186): the only sender of sign-in links and of the notice that an app was connected (ADR-008 decision 3), and the fallback for organizations' notices. `smtps://user:password@smtp.example.com:465` (TLS) or `smtp://user:password@smtp.example.com:587` (STARTTLS required); percent-encode `@`, `/` and `:` in the user or password. Plaintext `smtp://` is accepted only for `localhost`, `127.0.0.1` and `[::1]`, for the local mail catcher: `smtp://127.0.0.1:54325`, then read the mail at http://127.0.0.1:54324; or for a container-network name with no dot when `MGM_SMTP_ALLOW_PLAINTEXT_LOCAL=1`. Errors name the variable, never its value. Without it the "Email me a sign-in link" button sends nothing and the server logs why |
 | `MGM_MAIL_FROM` | with `MGM_SMTP_URL` | no | The From of the deployment's emails: `MGM <no-reply@example.org>` or a bare address |
 | `MGM_SMTP_ALLOW_PLAINTEXT_LOCAL` | no | no | `1` allows `MGM_SMTP_URL` to be plaintext `smtp://` to a name with no dot, such as docker compose's `smtp://mailpit:1025`. Set it only where that name is a mail catcher in the same container network, never in production: sign-in links are credentials, and a dotless name may resolve to another machine |
+| `MGM_OPENEMS_ALLOW_LOCALHOST` | no | no | Development only, never in production. `1` (exactly) lets a microgrid's OpenEMS backend URL and Keycloak token URL name `localhost` or a `*.localhost` name, over `http://` too, for a local OpenEMS such as the docker-openems stack on `http://localhost:8075` ([Full-Stack Setup](#full-stack-setup-with-openems)). Unset or any other value refuses those names like any other loopback address, both when the URL is saved and every time a stored one is called, because on a real deployment they name MGM's own host. Read on every check, so a change takes effect without a restart. `./setup.sh` writes it in local mode and `docker-compose.yml` sets it |
 | `MGM_GUI` | no | no | Which compiled-in interface (`src/gui/meta.ts`) serves this installation's pages. Unset or blank means `gridtop`, the default. The interface pages read it and link that interface's stylesheet; payment and sign-in pages do not |
 | `MGM_METERING_FIXTURES` | no | no | `on` (or `1`, `true`) lets the fixture metering provider generate synthetic site data and meter energy for edges whose id starts with `SYNTHETIC-EDGE-` ([Synthetic site data](#synthetic-site-data)). Unset, blank, `off`, `0` or `false` means off. Read when the server's runtime starts, so a change needs a restart |
+| `MGM_ANTHROPIC_API_KEY` | no | no | The installation's key for the Claude API, which MGM's own assistant calls with ([The assistant's model](#the-assistants-model)). Unset or blank means no model is configured and MGM works as it did; a value that cannot be a key (spaces, control or non-ASCII characters, over 512 characters) counts as unset and is logged at server start, naming the variable and never the value. Read when the server's runtime starts, so a change needs a restart. Never `NEXT_PUBLIC_`, never sent to the browser, never logged. The vendor's own `ANTHROPIC_API_KEY` is not read |
+| `MGM_ANTHROPIC_MODEL` | no | no | The model MGM's own assistant calls ([The assistant's model](#the-assistants-model)). Unset or blank means `claude-sonnet-5-5`. A value that is not a model id of the shape MGM keeps in a run record (lower-case letters, digits, `.`, `_` and `-`, at most 60) registers no model provider at all, and is logged at server start, naming the variable and never the value, so a mistyped id never becomes another model. Read when the server's runtime starts, with the key, so a change needs a restart. Server-side only, never `NEXT_PUBLIC_`. Every run record names the model, the request configuration's version and the procedure's version. Whether the model is a Covered Model, and the vendor's retention terms for it, are not verified here: re-check them when you change it |
 | `MGM_CLIENT_TOKENS` | no | no | Whether MGM's `/api` routes accept a client's bearer token (the CLI, the assistant bridge; [Clients that are not a browser](#clients-that-are-not-a-browser)). Unset, blank, `on`, `1` or `true` accepts them; `off`, `0` or `false` refuses every one with `403 client_tokens_off`, and so does any other value, so a mistyped value never leaves them on; such a value is also logged at server start, naming the variable and never the value. Browser sessions are unaffected. A running server keeps the environment it started with, so a change takes effect only after a redeploy or restart, never on the next request |
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | no | Privileged server key; never serialized. It also keys the mark middleware puts on a client's accepted bearer token, so without it every bearer token is refused with `503 client_tokens_unavailable` |
+| `MGM_BOOTSTRAP_TOKEN` | to create the first organization | no | A secret you choose. `POST /api/mgm/bootstrap`, which the first-run page `/setup` sends, creates the installation's first organization only when the token typed on that page matches it, the person is signed in and no organization exists yet. No default: while it is unset or empty the route answers `503 bootstrap_not_configured`. Once an organization exists the route creates nothing more (`409` for a matching token), so remove the variable then ([First sign-in and first organization](install/first-run.md)) |
+| `PAYMENTS_WORKER_SECRET` | for online payments | no | A strong random secret for the payment reconcile worker, `POST /api/payments/reconcile-worker`, which the database's scheduled job calls every five minutes. The route compares it with the request's `x-payments-worker-secret` header and answers 403 when they differ. No default: while it is unset or blank the route answers `503` and reconciles nothing. The same value is stored in Supabase Vault as `payments_worker_secret` ([Payments rollout](payments-rollout.md)) |
+| `MGM_SCHEDULER_SECRET` | for Monitoring's check, Notifying's delivery and the ERPNext job | no | A strong random secret for the scheduler: the database's scheduled jobs (pg_cron) send it to MGM's worker routes, `POST /api/workers/<job>`, in the `x-mgm-scheduler-secret` header, never as a bearer token, which middleware would read as an app's token and refuse (RFC #398 § 5). Each worker route compares it with the header in constant time before it does anything else, and answers `403 scheduler_refused` when they differ. No default: while it is unset or blank every worker route answers `503 scheduler_not_configured` and runs nothing. The same value is stored in Supabase Vault as `mgm_scheduler_secret`, which the jobs' cron entries read; keep an offline copy, as for the payment worker's secret ([backup and restore](runbooks/backup-and-restore.md)). It identifies the installation's scheduler, not a worker: each run is leased and recorded in the database. It is not `PAYMENTS_WORKER_SECRET`, which stays the payment worker's own. The worker jobs are Notifying's `notifying-deliver` ([Notifying's delivery job](#notifyings-delivery-job)), Monitoring's `monitoring-evaluate` ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)) and the ERPNext plugin's `erpnext-sync` ([The ERPNext job](#the-erpnext-job)); their cron entries also read their routes' addresses from Vault as `mgm_notifying_deliver_url`, `mgm_monitoring_evaluate_url` and `mgm_erpnext_sync_url` |
+| `OPENEMS_KEYCLOAK_TOKEN_URLS` | for OpenEMS with Keycloak client credentials | no | The Keycloak token endpoints this installation approves: a comma-separated list of exact `https` URLs ([OpenEMS Keycloak token endpoints](#openems-keycloak-token-endpoints)). No default: while it is unset or empty no endpoint is approved and every Keycloak token request is refused. Read each time a token is needed (`src/lib/openems/keycloak.ts`) |
+| `MGM_MONITORING_HEARTBEAT_URL` | no | no | An outside uptime check's URL, an `https` address with no credentials before the host (`http` only for a local host), requested after each completed run of Monitoring's scheduled check ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)). Unset or blank means no heartbeat. Server-side only |
+| `MGM_NOTIFYING_HEARTBEAT_URL` | no | no | An outside uptime check's URL, requested after each completed run of Notifying's delivery job while deliveries are not stuck ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)). Unset or blank means no heartbeat. Server-side only |
 
 How it works: the root layout renders per request (it is never prerendered or
 served from a shared cache), validates the three `MGM_PUBLIC_*` values, and
@@ -257,6 +300,10 @@ looks like a GUI name. It does not stop payment pages or webhooks, which render 
 interface. An `MGM_METERING_FIXTURES` value other than on or off is logged
 as an error naming the variable, never the value, and counts as off; `on`
 is logged as a warning, so synthetic data is never on unnoticed. An
+`MGM_ANTHROPIC_API_KEY` that cannot be a key is logged as an error, and a usable
+one as a notice naming the host and the model, both without the value; an
+`MGM_ANTHROPIC_MODEL` that cannot be a model name is logged as an error the same
+way, and no provider is registered. An
 `MGM_CLIENT_TOKENS` value other than on or off is logged as an error the
 same way, naming the variable and never the value; every client token is
 refused while it is set so. A
@@ -269,6 +316,133 @@ Variables are read when a request is served. Set them in the hosting
 environment (Vercel project settings, the container's `environment:`, or
 `.env.local` for `npm run dev`); for the container there are no build
 arguments.
+
+### OpenEMS Keycloak token endpoints
+
+A microgrid's OpenEMS backend can be reached with Keycloak client
+credentials. Before enabling them, set the server-only
+`OPENEMS_KEYCLOAK_TOKEN_URLS` to a comma-separated list of the exact HTTPS
+token endpoint URLs this installation approves. The token endpoint entered in
+a microgrid's OpenEMS configuration must equal one entry, character for
+character apart from surrounding spaces. MGM asks for a token only at an
+endpoint on the list: an unlisted endpoint is refused before any request is
+made, an entry that is not `https` is refused, and a redirect from the
+endpoint is never followed. The setting holds URLs only, never client
+secrets: each microgrid's client id and encrypted client secret stay in its
+own configuration in MGM.
+
+### Notifying's delivery job
+
+Notifying (RFC #454, ADR-011) sends its notices through a scheduled job,
+`notifying-deliver`. Its migration (`20261209130000`) creates the job's
+worker and schedules `mgm-notifying-deliver` every minute; each run calls
+`POST /api/workers/notifying-deliver` with the scheduler's secret. It needs
+three settings, all of them once, whether or not any organization has
+turned Notifying on:
+
+- `MGM_SCHEDULER_SECRET` in the application's environment (above);
+- the same value in Supabase Vault as `mgm_scheduler_secret`;
+- the route's address in Vault as `mgm_notifying_deliver_url`, the
+  application's public URL followed by `/api/workers/notifying-deliver`.
+
+From a `psql` session connected as `postgres`:
+
+```sql
+SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
+SELECT vault.create_secret('<https://…/api/workers/notifying-deliver>', 'mgm_notifying_deliver_url');
+```
+
+Until both Vault entries exist, each minute's run fails in the database
+with `notifying_deliver_not_configured` (`cron.job_run_details`) and sends
+no request, and the **Workers** page shows the job with no recorded run.
+Once they do, the Workers page shows a run each minute. A run takes
+deliveries only from organizations where Notifying is on, and it still
+prunes old notices whatever an organization's state. Monitoring's incidents
+are the notices it sends.
+
+A failed send is tried again after 2, 4, 8, 16, 32, 60 and 60 minutes, and
+recorded as failed for good after its 8th attempt. Settled notices and
+their deliveries are deleted after 400 days.
+
+### Heartbeats for Monitoring and Notifying
+
+The Monitoring and Notifying plugins (RFC #454, ADR-011) each run a
+scheduled job, and each job's route requests its own heartbeat URL: Notifying's
+delivery job (NTF 2, #469) reads `MGM_NOTIFYING_HEARTBEAT_URL` and Monitoring's
+scheduled check (MON 5, #472) reads `MGM_MONITORING_HEARTBEAT_URL`.
+
+Monitoring checks each site on a schedule (`monitoring-evaluate`, every two
+minutes) and Notifying sends its notices on a schedule (`notifying-deliver`,
+every minute). Inside MGM, a job that stops or falls behind shows on the
+workers view and in each plugin's own signal, but only to someone who has
+MGM open. A heartbeat is the sign that still works when the scheduler, the
+application or the database is down.
+
+- `MGM_MONITORING_HEARTBEAT_URL`: the `monitoring-evaluate` route requests
+  this URL (one `GET`, a five-second limit, no redirect followed) after each
+  run that completed: one that read what was due and was recorded, even if
+  some of its microgrids failed. A paused job, a run that could not read
+  what was due and a run that could not be recorded send none.
+- `MGM_NOTIFYING_HEARTBEAT_URL`: the `notifying-deliver` route requests this
+  URL after each run that completed, except while deliveries are stuck: a
+  due delivery more than ten minutes old, a delivery whose last attempt
+  failed (waiting for its next retry) more than ten minutes after it was
+  created while nothing was sent for that organization in the last ten
+  minutes, or a run that attempted sends and sent none. So a check that
+  alerts when the heartbeat stops also alerts when every send fails, however
+  few notices there are.
+
+Point each at an outside uptime check of the "expect a request every N
+minutes" kind, set to alert after a few missed intervals, and check that
+each alerts while its job is paused. Both are optional, because MGM cannot
+require an outside service. Treat each URL as a secret if the check's
+service puts its token in the URL: MGM never logs it. A heartbeat is a plain `GET` with no
+credential of MGM's, and a value that is not an `http` or `https` URL is
+not requested. The scheduler's own header secret, which both jobs' routes
+check, is `MGM_SCHEDULER_SECRET` ([Runtime configuration](#runtime-configuration)).
+
+Monitoring's job runs only when the database can call the application:
+Supabase Vault holds the route's address as `mgm_monitoring_evaluate_url`
+(the deployment's `https://…/api/workers/monitoring-evaluate`) and the
+scheduler's secret as `mgm_scheduler_secret` (one entry, which Notifying's
+delivery job above reads too: leave out its statement if you set it there),
+and the application has the same secret as `MGM_SCHEDULER_SECRET`. Set them
+in a `psql` session connected as `postgres`, as dek.md does for its entries:
+
+```sql
+SELECT vault.create_secret('<https://…/api/workers/monitoring-evaluate>', 'mgm_monitoring_evaluate_url');
+SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
+```
+
+Without them the cron entry `mgm-monitoring-evaluate` records each tick as a
+failed run in `cron.job_run_details` and calls nothing.
+
+### The ERPNext job
+
+The ERPNext plugin records each organization's customers and issued
+invoices in its books every 15 minutes (`erpnext-sync`, migration
+`20261215100000`; [ERPNext](plugins/erpnext.md)). Its route,
+`POST /api/workers/erpnext-sync`, runs for at most 100 seconds, so the
+installation's function duration limit must be at least that
+([Releasing and deploying](releasing.md)). It requests no heartbeat.
+
+It runs only when the database can call the application: Supabase Vault
+holds the route's address as `mgm_erpnext_sync_url` (the deployment's
+`https://…/api/workers/erpnext-sync`) and the scheduler's secret as
+`mgm_scheduler_secret` (the one entry the other jobs read: leave out its
+statement if you set it above), and the application has the same secret as
+`MGM_SCHEDULER_SECRET`. Set them in a `psql` session connected as
+`postgres`:
+
+```sql
+SELECT vault.create_secret('<https://…/api/workers/erpnext-sync>', 'mgm_erpnext_sync_url');
+SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
+```
+
+Without either the cron entry `mgm-erpnext-sync` records each tick as a
+failed run (`erpnext_sync_not_configured`) and calls nothing. No
+organization has ERPNext on until a manager turns it on, so an
+installation that never does can leave `mgm_erpnext_sync_url` unset.
 
 ### Supabase Auth settings
 
@@ -356,7 +530,7 @@ Supabase Auth and lists them in MGM's table, `public.mgm_clients`:
 | Client | Kind | Lists it when |
 |--------|------|---------------|
 | The CLI | `operator` | The installation wants the CLI |
-| The assistant bridge | `agent` | The installation runs the assistant bridge, and the migrations up to `20261126160100` are pushed: the hook gives an `agent` client's token the database role `mgm_agent`, which reads only what migrations grant it (`20261126160000`). Before `20261126160100` the hook refuses every sign-in and refresh of an `agent` client, listed or not |
+| The assistant bridge | `agent` | The installation runs the assistant bridge, and the migrations up to `20261130110000` are pushed: the hook gives an `agent` client's token the database role `mgm_agent`, which reads only what migrations grant it (`20261126160000`, `20261129100000`, `20261130100000` and `20261130110000`). Before `20261126160100` the hook refuses every sign-in and refresh of an `agent` client, listed or not |
 
 The access-token hook (above) refuses a token for a client that
 `mgm_clients` does not list, and writes the client's kind into the token as
@@ -412,8 +586,49 @@ the version a project runs with `curl <supabase-url>/auth/v1/health -H
   different lifetime needs a migration that changes the hook to match. The
   project's Site URL must be MGM's address (`MGM_APP_URL`). These dashboard
   steps have not yet been checked against a hosted project (ADR-008,
-  Consequences), so read each setting back after saving. Supabase recommends
-  an asymmetric signing key (ES256) for the OAuth server.
+  Consequences), so read each setting back after saving.
+
+  **Client tokens need the project's current signing key to be ES256**, an
+  asymmetric JWT signing key on the P-256 curve. MGM checks each client
+  token's signature against the project's published keys before asking
+  Supabase Auth about it, and refuses every client token signed any other
+  way (an RSA key or the legacy shared secret) with `401`, while browser
+  sessions keep working (`docs/cordis-runtime.md` § "Who is calling").
+  Nothing in this repository records a hosted project's key type, so read
+  it back before turning the OAuth server on: `curl -sS
+  https://<ref>.supabase.co/auth/v1/.well-known/jwks.json` must list a key
+  with `"kty":"EC"`, `"crv":"P-256"` and `"alg":"ES256"`, and the dashboard's
+  JWT signing keys settings must show that key as the current one. After the
+  first `mgm login` ("What the person sees", below), check that a fresh
+  access token's header names that key: with the token file `mgm whoami`
+  names,
+
+  ```bash
+  jq -r '.access_token | split(".")[0]' <token file> |
+    node -e 'process.stdin.on("data", (d) => console.log(Buffer.from(String(d).trim(), "base64url").toString()))'
+  ```
+
+  prints `"alg":"ES256"` and a `kid` the key set lists.
+
+  *Rotating the signing key.* Create the new ES256 key as a standby key
+  first, check that `/auth/v1/.well-known/jwks.json` lists it, and keep it
+  as the standby key for at least 20 minutes before rotating to it.
+  Supabase's edge caches that endpoint for 10 minutes (Supabase's signing
+  keys guide), and MGM fetches the keys again every ten minutes
+  (`KEYS_TTL_MS` in `src/lib/runtime/bearer.ts`), so after 20 minutes every
+  server instance already knows the key and no client token is refused for
+  it. Rotate sooner and MGM fetches the keys when it first sees a token
+  naming the new key, unless it fetched them in the last 30 seconds
+  (`KEYS_RETRY_MS`); while the edge still serves the old key set, that
+  fetch does not find the key either, so a client token of the new key may
+  be refused with `401` for up to about ten and a half minutes per server
+  instance. A key the project no longer publishes (revoked) stops verifying
+  client tokens in MGM within about 20 minutes (the edge cache plus
+  `KEYS_TTL_MS`) while the key set still lists a usable ES256 key; if it
+  lists none, MGM keeps the last keys it fetched, and Supabase Auth refuses
+  the revoked key's tokens when MGM asks it about them (`GET /user`).
+  Revoke the previous key only once its tokens have expired (`jwt_expiry`,
+  one hour by default).
 - *Docker mode:* the OAuth server stays off, so no client can sign in.
 
 If the access-token hook is not on, or the migrations up to
@@ -449,11 +664,19 @@ assistant bridge"`.
 **3. List each client in MGM's table.** Locally with `supabase db query`,
 on a hosted project in the SQL editor.
 
-On a hosted project, before listing the assistant bridge, check that
-`20261126160000` and `20261126160100` were pushed (both appear in
+On a hosted project, before listing the assistant bridge, check that the
+role's migrations were pushed (`20261126160000`, `20261126160100`,
+`20261129100000`, `20261130100000` and `20261130110000` all appear in
 `supabase_migrations.schema_migrations`) and that the role reaches what
-`src/lib/supabase/__tests__/agent_role.test.ts` pins and nothing more. A
-long-lived database can differ from the migrations: enabling an extension or
+`src/lib/supabase/__tests__/agent_role.test.ts` pins and nothing more. The
+expected answers to the policy, schema, function, grant and write queries
+below are that test's lists (`POLICIES`, `USABLE_SCHEMAS`,
+`DEFINER_FUNCTIONS`, `TABLE_GRANTS`, `COLUMN_GRANTS` and `PUBLIC_WRITES`) in
+this release, and the others are checks the same test makes. A migration
+that changes the role's reach changes those lists; if they and this page
+disagree, the test of the release you run is right: compare the answers with
+its lists instead. A long-lived database can differ from the migrations:
+enabling an extension or
 turning Realtime on for a table in the dashboard changes the role's reach
 with no migration. A hosted project may also refuse the grant to
 `authenticator`; a refused grant stops the push before `20261126160100`, so
@@ -476,25 +699,43 @@ SELECT pg_get_userbyid(roleid) AS role, pg_get_userbyid(member) AS member,
   FROM pg_auth_members
  WHERE 'mgm_agent'::regrole IN (roleid, member);
 
--- Exactly two rows, both RESTRICTIVE and ALL, with the same qual and
--- with_check: organizations, user_can_access_org(id); and user_roles,
--- (user_id = auth.uid()):
+-- Exactly ten rows (POLICIES in agent_role.test.ts has each qual in full):
+--   communities     RESTRICTIVE SELECT  the assistant is on for its organization
+--   devices         RESTRICTIVE SELECT  agent_can_read_device(id)
+--   devices         PERMISSIVE  SELECT  user_is_tenant_of_device(id)
+--   edges           RESTRICTIVE SELECT  the assistant is on for its organization
+--   microgrids      RESTRICTIVE SELECT  the assistant is on for its organization
+--   organizations   RESTRICTIVE ALL     user_can_access_org(id), also with_check
+--   tenant_devices  RESTRICTIVE SELECT  user_can_access_tenant(tenant_id), and the
+--                                       assistant and tenant app on for the
+--                                       unit's organization
+--   tenant_devices  PERMISSIVE  SELECT  user_can_access_tenant(tenant_id)
+--   tenants         RESTRICTIVE SELECT  user_can_access_tenant(id), and the
+--                                       assistant and tenant app on for the
+--                                       unit's organization
+--   user_roles      RESTRICTIVE ALL     (user_id = auth.uid()), also with_check
+-- with_check is NULL on the SELECT rows:
 SELECT tablename, policyname, permissive, cmd, qual, with_check
-  FROM pg_policies WHERE 'mgm_agent' = ANY (roles);
+  FROM pg_policies WHERE 'mgm_agent' = ANY (roles) ORDER BY 1, 2;
 
 -- information_schema, pg_catalog, public, and any extension schema PUBLIC
 -- may use (net, where pg_net is enabled):
 SELECT nspname FROM pg_namespace
  WHERE has_schema_privilege('mgm_agent', oid, 'USAGE') ORDER BY 1;
 
--- Exactly is_super_admin(), mgm_plugin_enabled_for_org(uuid,text) and
--- user_can_access_org(uuid):
+-- Exactly these ten: agent_can_read_device(uuid), fn_tenant_home(uuid),
+-- fn_tenant_shared_meter_days(uuid,date,date), is_super_admin(),
+-- mgm_plugin_enabled_for_org(uuid,text), user_can_access_community(uuid),
+-- user_can_access_microgrid(uuid), user_can_access_org(uuid),
+-- user_can_access_tenant(uuid) and user_is_tenant_of_device(uuid):
 SELECT p.oid::regprocedure FROM pg_proc p
  WHERE p.prosecdef AND has_schema_privilege('mgm_agent', p.pronamespace, 'USAGE')
-   AND has_function_privilege('mgm_agent', p.oid, 'EXECUTE');
+   AND has_function_privilege('mgm_agent', p.oid, 'EXECUTE')
+ ORDER BY p.oid::regprocedure::text;
 
--- Exactly two rows: user_roles SELECT and organizations column SELECT
--- (its id and name only; the next query shows which):
+-- Exactly eight rows: column SELECT on communities, devices, edges,
+-- microgrids, organizations, tenant_devices and tenants, and user_roles
+-- SELECT (the next query shows which columns):
 SELECT c.relname, p FROM pg_class c, unnest(ARRAY['SELECT']) p
  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p','v','m','f')
    AND has_table_privilege('mgm_agent', c.oid, p)
@@ -502,13 +743,22 @@ UNION ALL
 SELECT c.relname, 'column ' || p FROM pg_class c, unnest(ARRAY['SELECT']) p
  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p','v','m','f')
    AND NOT has_table_privilege('mgm_agent', c.oid, p)
-   AND has_any_column_privilege('mgm_agent', c.oid, p);
+   AND has_any_column_privilege('mgm_agent', c.oid, p)
+ ORDER BY 1, 2;
 
--- Exactly organizations id and name:
+-- Exactly these 22 (COLUMN_GRANTS in agent_role.test.ts):
+--   communities     id, name, org_id
+--   devices         device_type, edge_id, id, openems_component_id
+--   edges           id, microgrid_id, name
+--   microgrids      community_id, id, name
+--   organizations   id, name
+--   tenant_devices  device_id, effective_from, effective_to, role, tenant_id
+--   tenants         id, microgrid_id
 SELECT c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
  WHERE c.relnamespace = 'public'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped
    AND NOT has_table_privilege('mgm_agent', c.oid, 'SELECT')
-   AND has_column_privilege('mgm_agent', c.oid, a.attnum, 'SELECT');
+   AND has_column_privilege('mgm_agent', c.oid, a.attnum, 'SELECT')
+ ORDER BY 1, 2;
 
 -- Nothing in public. Outside it, exactly what PUBLIC_WRITES in
 -- agent_role.test.ts lists: pg_settings UPDATE, and pg_net's two tables
@@ -553,7 +803,7 @@ what you found in your private operations records.
 INSERT INTO public.mgm_clients (client_id, kind, label)
 VALUES ('<client_id>', 'operator', 'MGM CLI');
 
--- The assistant bridge, once 20261126160100 is pushed and checked:
+-- The assistant bridge, once the role's migrations are pushed and checked:
 INSERT INTO public.mgm_clients (client_id, kind, label)
 VALUES ('<client_id>', 'agent', 'MGM assistant bridge');
 ```
@@ -630,16 +880,27 @@ clients from `public.mgm_clients`, so the token hook refuses every refresh.
 Tokens already issued keep working at the database API until they expire.
 The browser is unaffected and nothing stored is lost.
 
-**Every client request answers `401` after a Supabase Auth upgrade.** MGM
+**Every client request answers `401`.** Two causes are likely: a Supabase
+Auth upgrade, and the project's signing key (below). After an upgrade: MGM
 checks each bearer token at Supabase Auth's `GET /user`, which Auth
 v2.198.0 still answers for a client's token as a temporary exception. When
 an Auth version stops answering it, every bearer request is refused with
-`401 unauthenticated`, closed, and browser sessions are unaffected. On a
-hosted project, which upgrades Auth without a release of MGM, that is the
-likely cause; the fix is a release of MGM that checks tokens at `GET
-/oauth/userinfo` instead (ADR-008 decision 6). A `503` with
-`"code":"auth_unavailable"` is different: Supabase Auth did not answer in
-time or answered with an error of its own, and the client may try again.
+`401 unauthenticated`, closed, and browser sessions are unaffected. A
+hosted project upgrades Auth without a release of MGM; the fix is a
+release of MGM that checks tokens at `GET /oauth/userinfo` instead
+(ADR-008 decision 6). A `503` with `"code":"auth_unavailable"` is
+different: Supabase Auth did not answer in time or answered with an error
+of its own, and the client may try again.
+
+The signing key: MGM accepts client tokens signed with ES256 only (step 1,
+"Hosted"). If the key set at `/auth/v1/.well-known/jwks.json` lists no EC
+P-256 key with `alg` ES256, or the project's current key is an RSA key or
+the legacy shared secret, every client token is refused. Move the project
+to an ES256 key as step 1 says; MGM picks it up within about 30 seconds of
+the first token signed with it once the endpoint serves it, which
+Supabase's edge cache can delay by up to 10 minutes. When the key set
+answers with no usable key, MGM's server log has a line starting
+`[bearer] the project's signing keys gave no usable key`.
 
 **A client request answers `429`.** MGM limits each person's client to 120
 requests a minute (`CLIENT_REQUESTS_PER_WINDOW`), and to 20 loads a minute
@@ -704,6 +965,106 @@ After renaming, redeploy and confirm login and a payment link.
 Changing an installation's public URL also means updating the payment
 provider's notification registration, the payment worker URL in Vault, and
 Supabase Auth's site and redirect URLs (`docs/payments-rollout.md`).
+
+## The assistant's model
+
+MGM's own assistant (the investigation of a finished site day, #133) calls the
+Claude API with the installation's own key (ADR-009 decision 5). Nothing in MGM
+needs it: with no key set, no model provider is registered and every other
+part of MGM works unchanged.
+
+1. Create a key for a project of its own at the provider, with a spend limit
+   set there. It is the one budget that does not rest on MGM's per-process
+   limits.
+2. Set `MGM_ANTHROPIC_API_KEY` in the server's environment, the way the
+   installation sets its other secrets, and restart the server. For local
+   development set it in `.env.local` with a key of your own. Never put a key
+   in the repository or in CI: CI holds no model credential and runs only the
+   scripted double.
+3. Optionally set `MGM_ANTHROPIC_MODEL` to another model's id. Unset means
+   `claude-sonnet-5-5`, the model chosen for the first harness and its
+   evaluation (ADR-009 decision 5, 1 December 2026). The setting is
+   server-side and read once at start, with the key. Whether a model is a
+   Covered Model (which the vendor holds for 30 days) and what the vendor
+   keeps of a call are the vendor's terms, which this repository does not
+   verify: read the vendor's pages for the model you set, and again at the
+   evaluation's sign-off (A3-14).
+4. At start-up MGM logs that the key is set, the host it is for
+   (`api.anthropic.com`) and the model, or that the key or the model name is
+   not usable. The line says what an organization that has the assistant on can
+   send, when a person confirms a run. It follows the same setting as the
+   confirm step (`ASSISTED_RUN_DESTINATION`). Neither line holds the key.
+
+**One switch.** The assistant plugin's own on/off, in Settings, then Plugins,
+is the organization's consent to MGM's own assistant sending an
+investigation's data to the model provider (ADR-009 decision 5, chosen on 1
+December 2026). There is no second setting of the harness's own. The plugin
+is off for every organization until its manager turns it on, and its
+Settings description says what leaves and to whom: a run sends Anthropic, at
+`api.anthropic.com`, MGM's fixed instructions and tool definitions, the
+conversation so far, the investigation's readings (including each tenant
+meter's counter readings, by device id) and values calculated from them,
+closed codes and citations, device types, dates, the time zone, the ids of
+the organization, community, microgrid, edges and devices, the ids of the
+investigation and its evidence records, and OpenEMS edge and component ids,
+and may include the names of the organization, community, microgrid and
+edges (devices go by id only). It never sends device names,
+tenant names, ids or contact details, billing or payment data, the EMS
+address or user name, staff ids, free text typed by a person or any
+credential. Anthropic also sees the installation's address, the time and size
+of each call and the model requested. MGM stores a closed record of each run
+and never what was sent or answered. How long Anthropic keeps a call is
+Anthropic's own terms, which the installation accepts by setting the key; the
+vendor's current terms, and its keeping content its safety systems flag for
+up to two years, are unverified here, so read the vendor's pages before
+setting a key.
+
+**Setting the key sends nothing, for any organization.** A run starts only from
+a person's confirmed click on Ask the assistant, in an organization that has
+the assistant on, and the step they confirm names the provider and the model
+and says what is sent. That is enforced, not only worded: the step is a
+confirmation of its own kind (a ceremony, with nothing to tick or type), and
+the route that starts a run requires the digest of the step the person was
+shown, for this organization and this investigation, with the provider, model
+and every line of what is sent in it. A request without it (a direct `POST`,
+an empty body) is refused with `428 operations_assist_confirmation_required`
+and starts nothing; one with the digest of a step that has since changed, a
+different model say, is refused with `409 operations_assist_step_changed` and
+the page shows the new step. `mgm do` needs an interactive terminal for a
+ceremony, and `--yes` does not stand in for it. The digest is not a secret: a
+script that asks for the step can send it, as with closing a billing period;
+it proves this version of the step was prepared for this investigation, not
+that a person read it. So an organization that turned the plugin on before
+MGM's own assistant sent anything, for the person's own assistant alone, loses
+nothing to a notice it never saw: its data leaves only when one of its people
+reads that step and confirms, and it can turn the plugin off at any time,
+which ends every run at its next model call. If an organization wants the
+person's own assistant but never MGM's own, the switch cannot say so: it is
+one switch, and ADR-009 decision 5 names that as what would make the choice
+wrong.
+
+While no key is set, or the model name is unusable, no model provider is
+registered and Ask the assistant runs the scripted double, which proposes what
+MGM's own deterministic investigator computes, inside MGM, and its step says
+nothing is sent. A run is one request of the person's session of at most 120
+seconds, 12 model calls, 8 tool calls, 500,000 tokens and a cost of 1.00 (US
+dollars, priced from the vendor's published rates for the model, and at the
+highest rate MGM knows for a model it has not priced); the last two are
+starting values to tune with the first runs, and a call can pass a cap by the
+one call that crossed it. The key's spend limit at the vendor is the budget that does
+not rest on MGM's counting.
+
+The provider is a platform plugin (`src/lib/assistant-models/anthropic-plugin.ts`)
+that registers into the runtime's `modelProviders` registry only while the key
+is set and the model name is usable. Its harness is a hand-written tool loop over
+`fetch` (`src/lib/assistant-models/anthropic-messages.ts`, the one file that
+reads the key and makes the call), with MGM's own procedure
+(`src/lib/assistant/model/procedure.ts`) as its instructions and no vendor tool.
+A call failing is retried at most twice, for 429, 408, 5xx and network errors only,
+by the vendor's `retry-after` within what is left of the run's 120 seconds; a
+vendor's message or body is never kept in an error, a log line or a record.
+Each model call logs one line of counts (the model, the attempts, the
+milliseconds and the tokens) and a closed outcome.
 
 ## Synthetic site data
 
@@ -818,6 +1179,16 @@ for the one statement and enabled again, and the script checks afterwards
 that it is enabled. Nothing in the set is real; reset the database when you
 are done with it.
 
+A3's evaluation runner (`npm run evaluation`, `docs/agent-evaluation.md`
+§ 10) runs on this installation, with the app started as in step 3. Like the
+seed script, it takes Supabase's address and keys only from `supabase
+status`, and refuses an app or Supabase address that is not loopback. It
+does not repeat the seed script's Docker check, so run it against the stack
+that check accepted, with the same `SUPABASE_WORKDIR`. If the app reads its
+session from another cookie than the one `supabase status`'s address
+gives (`MGM_PUBLIC_SUPABASE_COOKIE_NAME`, or another host name for the same
+address), pass the app's cookie name with `--cookie-name`.
+
 ## Local Supabase Services
 
 After `./setup.sh` in local mode, these services are running:
@@ -826,7 +1197,7 @@ After `./setup.sh` in local mode, these services are running:
 |---------|-----|-------------|
 | API (PostgREST) | http://127.0.0.1:54321 | REST API used by the app |
 | Studio | http://127.0.0.1:54323 | Database admin UI |
-| Mailpit | http://127.0.0.1:54324 | Email testing (catches auth emails) |
+| Mailpit | http://127.0.0.1:54324 | Email testing: the mail catcher's web page. Its SMTP port, which `MGM_SMTP_URL` points at, is `54325` |
 | Database | postgresql://postgres:postgres@127.0.0.1:54322/postgres | Direct psql access |
 
 ### Useful commands
@@ -910,7 +1281,7 @@ reports the suite as skipped unless you ask for it:
 RUN_DEK_BOOTSTRAP_TEST=1 npm test -- dek-bootstrap.test.ts
 ```
 
-CI runs it in its own step after `npm test`.
+CI runs it in the `Test` job's last step, after `npm run test:except-rls`.
 
 ### How JWT impersonation works
 
@@ -920,7 +1291,7 @@ policies. No password round-trips to GoTrue — the impersonation is purely loca
 
 ## Browser smoke test (local Supabase only)
 
-`e2e/` holds a Playwright smoke test that `Test` runs after `npm test`. In
+`e2e/` holds a Playwright smoke test that `Test` runs after its unit and database tests (`npm run test:except-rls`). In
 Chromium at 360 × 800 with touch as the pointer, it signs in by email link
 (RFC #186), reading the link from the local Supabase's mail catcher, opens the home
 page, a microgrid's tenants list and a tenant record with its App access
@@ -1024,6 +1395,11 @@ cd path/to/mgm
 
 If using `--docker` mode, OpenEMS on the host is reachable via `host.docker.internal:8075` (configured automatically).
 
+A microgrid whose OpenEMS backend URL is `http://localhost:8075`, as the seed's
+is, works only while `MGM_OPENEMS_ALLOW_LOCALHOST=1` is set (`./setup.sh`
+writes it in local mode, `docker-compose.yml` sets it in docker mode). Without
+it MGM refuses the URL and says so ([Runtime configuration](#runtime-configuration)).
+
 If using local/dev mode, run `npm run dev` after setup.
 
 ## Troubleshooting
@@ -1038,11 +1414,14 @@ If using local/dev mode, run `npm run dev` after setup.
 | `inbucket in supabase/config.toml is no longer supported` | The branch predates the move to Supabase CLI 3, which renamed the section to `[local_smtp]`. Rebase it on `main`, or run `npm ci` on that branch so `npx supabase` is its pinned 2.x CLI (and `npm ci` again after switching back). Until then its pre-commit `db:types:check` skips as if no database were running. |
 | `./setup.sh` says the Supabase CLI is older than 3.4.0, or an older global `supabase` refuses `supabase/config.toml` | [Upgrading to Supabase CLI 3](#upgrading-to-supabase-cli-3) |
 | `No credential encryption key` from `supabase start` or `supabase db reset` | Local database: rerun with `MGM_ALLOW_DEV_CREDENTIAL_KEY=1`. Shared database: follow [docs/runbooks/dek.md](runbooks/dek.md) |
-| No sign-in email arrives | Check the server log for `auth.sign_in_link`: `no_access` means the address has no MGM role (run `MGM_ALLOW_DEV_CREDENTIAL_KEY=1 supabase db reset`, or `./setup.sh --docker --force` in docker mode, to re-seed the admin user); `send_failed` with a setting name means `MGM_SMTP_URL` or `MGM_MAIL_FROM` is missing; `limited` means wait a minute (1 a minute, 5 an hour per address). In production, if a super admin must get in before the mail server is fixed, follow `docs/runbooks/emergency-sign-in.md` |
+| No sign-in email arrives | Check the server log for `auth.sign_in_link`: `no_access` means the address has no MGM role (run `MGM_ALLOW_DEV_CREDENTIAL_KEY=1 supabase db reset`, or `./setup.sh --docker --force` in docker mode, to re-seed the admin user); `send_failed` with a setting name means `MGM_SMTP_URL` or `MGM_MAIL_FROM` is missing (in local mode `./setup.sh` writes both, but only when it creates `.env.local`: copy them from `.env.local.example` into a file it left alone); `limited` means wait a minute (1 a minute, 5 an hour per address). In production, if a super admin must get in before the mail server is fixed, follow `docs/runbooks/emergency-sign-in.md` |
 | `Failed to reach OpenEMS at localhost:8075` | Start the docker-openems stack first (see Full-Stack Setup) |
+| `backendUrl points at localhost … accepted only in development` | Set `MGM_OPENEMS_ALLOW_LOCALHOST=1` in `.env.local` (development only, never in production) |
 | Billing generation shows "No meter reading data" | Ensure OpenEMS edge simulations are running and meters are assigned to tenants |
 | Docker mode: app not starting | Check `docker compose logs mgm-app` for errors |
-| Docker mode: migration failures | Check `docker compose logs mgm-migrate` for errors. Try `./setup.sh --docker --force` for a fresh start. |
+| Docker mode: port `3000`, `54321` or `8025` is already in use | Another program listens on it (`lsof -iTCP:54321 -sTCP:LISTEN` shows which). Stop it; `docker-compose.yml` has no setting for other ports. How `./setup.sh --docker` reports the conflict was not seen in the [dry run](install/dry-run.md#docker-path), which moved the port first |
+| Docker mode: `./setup.sh --docker` stops in `npm run build` with `JavaScript heap out of memory` | The image build's type check ran out of memory. Seen with about 6 GB given to Docker Desktop; see [Dry run of the local paths](install/dry-run.md#found-not-fixed-here) |
+| Docker mode: migration failures | Check `docker compose logs mgm-migrate` for errors. `ERROR` lines that name `supabase_vault`, `vault.secrets`, `storage`, `pg_cron`, `pg_net`, `cron` or the privilege `maintain` are expected on this stack (see *Limitations*); any other error is not. Try `./setup.sh --docker --force` for a fresh start. |
 
 ## Architecture
 

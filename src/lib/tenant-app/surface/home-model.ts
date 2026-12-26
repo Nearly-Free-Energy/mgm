@@ -2,9 +2,12 @@ import "server-only";
 
 /**
  * The `tenant.home` view's model, built from what `getHome` returns: the
- * unit, its microgrid, today's date in the microgrid's zone and the meters
- * assigned to the unit on that day, and the month's use so far from
- * `getUsageMonth`. A record of fields, so every GUI draws it with its kit
+ * unit, the name of its site (its microgrid, in the tenant's words) and the
+ * meters assigned to the unit today in the microgrid's zone, and the month's
+ * use so far from `getUsageMonth`. Staff words stay off this page (#238): the
+ * microgrid's field reads "Site", a meter is not labelled with its role
+ * (the repository lists only primary consumption meters, so the role says
+ * nothing), and the date itself is not a field. A record of fields, so every GUI draws it with its kit
  * before any bespoke renderer exists (RFC mgm#197 § 4).
  *
  * It shows only what `fn_tenant_home` and the tenant's own meter rows give
@@ -27,10 +30,10 @@ import type { TenantHome, TenantMeter } from "../types";
 
 /**
  * Every key the view emits: `month` is the month's use so far, `monthNote`
- * what it leaves out, and `meters` the unit's meters today, each labelled
- * with its role, as one list, or "no meter today".
+ * what it leaves out, and `meters` the unit's meters today as one list, or
+ * "no meter today". `microgrid` is labelled "Site".
  */
-export const TENANT_HOME_KEYS = ["unit", "microgrid", "today", "month", "monthNote", "meters"] as const;
+export const TENANT_HOME_KEYS = ["unit", "microgrid", "month", "monthNote", "meters"] as const;
 
 /** Between two meters in the `meters` list. */
 export const METER_SEPARATOR = "; ";
@@ -53,7 +56,7 @@ export type TenantHomeMonth = { value: Value; note: string | null };
  * rent. The GUI host names units the same way (unitName in
  * @/lib/gui/host/server/units); change both together. The shell's label adds
  * the microgrid when two of the person's units share a name, which this view,
- * seeing one unit, cannot know; the Microgrid field below tells them apart.
+ * seeing one unit, cannot know; the Site field below tells them apart.
  * The usage views (./usage-model.ts) use it too, to begin their subtitle
  * and as their entity's label.
  */
@@ -83,14 +86,12 @@ export function buildTenantHomeModel(home: TenantHome, fmt: Fmt, month: TenantHo
     { key: "month", label: "This month so far", value: month ? month.value : fmt.text("No data") },
     ...(month?.note ? [{ key: "monthNote", label: "Note", value: fmt.text(month.note) }] : []),
   ];
-  // Each meter with its role's label from the staff pages' map, without its
-  // tone (a tenant's own meter is not a state to draw attention to), and the
-  // shared-use note where it applies.
-  const meters = home.meters.map((meter) =>
-    [meterLabel(meter), statusEntry("tenantDeviceRole", meter.role)?.label ?? meter.role, meter.shared ? SHARED_USE_NOTE : ""]
-      .filter(Boolean)
-      .join(" · ")
-  );
+  // Each meter with the shared-use note where it applies. No role: the
+  // home lists only the unit's primary consumption meters (USAGE_METER_ROLE,
+  // filtered in ../infrastructure/supabase-repository.ts), so "Primary
+  // meter" would be a staff word that tells the tenant nothing; if the home
+  // ever lists another role, revisit.
+  const meters = home.meters.map((meter) => [meterLabel(meter), meter.shared ? SHARED_USE_NOTE : ""].filter(Boolean).join(" · "));
   return {
     title: unitTitle(home.tenant),
     entity: { kind: "tenant", id: home.tenant.id, label: unitTitle(home.tenant) },
@@ -100,8 +101,7 @@ export function buildTenantHomeModel(home: TenantHome, fmt: Fmt, month: TenantHo
         {
           fields: [
             { key: "unit", label: "Unit", value: home.tenant.unitLabel ? fmt.text(home.tenant.unitLabel) : fmt.empty() },
-            { key: "microgrid", label: "Microgrid", value: fmt.text(home.microgrid.name) },
-            { key: "today", label: "Today", value: fmt.date(home.date) },
+            { key: "microgrid", label: "Site", value: fmt.text(home.microgrid.name) },
             ...monthFields,
           ],
         },

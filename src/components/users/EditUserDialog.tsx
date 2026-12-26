@@ -267,7 +267,7 @@ export function EditUserDialog(props: EditUserDialogProps) {
                 Edit user
               </Dialog.Title>
               <Dialog.Description className="mt-1 text-dense text-muted-foreground">
-                Update profile and role. Contact admin to change email.
+                Update profile and role.
               </Dialog.Description>
             </div>
 
@@ -298,8 +298,12 @@ export function EditUserDialog(props: EditUserDialogProps) {
                       readOnly
                       disabled
                     />
+                    {/* True for every role while no route changes an
+                        account's email (Supabase Auth's admin
+                        updateUserById); if one is added, revisit this and
+                        the profile form's copy (#238). */}
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Contact admin to change email.
+                      Sign-in address. It can&apos;t be changed in MGM.
                     </p>
                   </div>
                   <div className="grid grid-cols-2 gap-3">

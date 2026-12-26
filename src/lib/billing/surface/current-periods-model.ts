@@ -14,7 +14,13 @@ import type { Fmt, LoadedModel } from "@/lib/gui/surface";
 import { periodLabel } from "./period-label";
 
 export const CURRENT_PERIODS_VIEW = "billing.current-periods";
-export const CURRENT_PERIODS_TITLE = "Current billing periods";
+/**
+ * "Latest", not "current": a period covers a past month, so in November the
+ * newest is October's, often closed (#238). A month with no period yet is
+ * Today's billing.period-missing signal (period-missing-model.ts), not this
+ * view's; if periods start covering the month in progress, revisit.
+ */
+export const CURRENT_PERIODS_TITLE = "Latest billing periods";
 /** Every cell key the view emits. */
 export const CURRENT_PERIODS_KEYS = ["microgrid", "period", "status", "bills"] as const;
 /** The most microgrids the view lists; the loader reads one more, to tell when there are more. */
@@ -38,7 +44,7 @@ export function buildCurrentPeriodsModel(fmt: Fmt, microgrids: readonly CurrentP
     body: {
       columns: [
         { key: "microgrid", label: "Microgrid", type: "text", priority: 1 },
-        { key: "period", label: "Period", type: "text", priority: 2 },
+        { key: "period", label: "Latest period", type: "text", priority: 2 },
         { key: "status", label: "Status", type: "status", priority: 1 },
         { key: "bills", label: "Bills", type: "number", priority: 3 },
       ],

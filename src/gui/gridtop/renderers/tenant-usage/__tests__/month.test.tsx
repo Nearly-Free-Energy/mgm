@@ -1,8 +1,8 @@
 /**
  * The tenant's month as Gridtop draws it: a calendar of weeks from Monday,
  * each day up to today a link to its day with the server's figure, every
- * state told apart by more than colour, the total above the calendar and
- * again below it, the problem band, the empty state and the unit's name.
+ * state told apart by more than colour, the total once, after the calendar
+ * (#238), the problem band, the empty state and the unit's name.
  */
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -30,6 +30,8 @@ const count = (needle: string) => text().split(needle).length - 1;
 const article = () => document.querySelector<HTMLElement>("[data-gridtop-renderer='tenant-usage-month']")!;
 const calendar = () => screen.getByRole("table", { name: /^Use per day, / });
 const cellOf = (date: string) => calendar().querySelector<HTMLElement>(`a[href*='date=${date}']`)!;
+/** The TotalLine after the calendar: the <p> whose first part reads "Total". */
+const totalLine = () => [...article().querySelectorAll("p")].find((p) => p.firstElementChild?.textContent === "Total")!;
 const extDays = (model: ModelOf<"collection">) => (model.ext!.data as { days: { date: string; state: string; tier: number | null; href: string | null }[] }).days;
 
 describe("Gridtop's tenant month", () => {
@@ -148,23 +150,19 @@ describe("Gridtop's tenant month", () => {
     }
   });
 
-  it("shows the total above the calendar and again in one footer cell after the rows", async () => {
+  it("shows the total once, after the calendar, with no footer inside it (#238)", async () => {
     const model = monthModel();
     await draw(model);
     const total = model.body.totals!.usage.text;
     expect(total).toMatch(/^\d+\.\d kWh$/);
-    expect(count(total)).toBe(2);
-    const foot = calendar().querySelector("tfoot")!;
-    const cells = foot.querySelectorAll("tr > *");
-    expect(cells).toHaveLength(1);
-    expect(cells[0].getAttribute("colspan")).toBe("7");
-    expect(cells[0].textContent!.split("Total")).toHaveLength(2);
-    expect(cells[0].textContent).toContain("So far");
-    const body = calendar().querySelector("tbody")!;
-    expect(body.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // Caption-size figures in the cells, dense in the footer.
+    expect(count(total)).toBe(1);
+    expect(calendar().querySelector("tfoot")).toBeNull();
+    const line = totalLine();
+    expect(line.textContent).toContain(total);
+    expect(line.textContent).toContain("So far");
+    expect(calendar().compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Caption-size figures in the cells.
     expect(tokens(cellOf("2026-11-05").querySelector(".gt\\:font-semibold")!)).toContain("gt:text-caption");
-    expect(tokens(foot.querySelector(".gt\\:font-semibold")!)).toContain("gt:text-dense");
   });
 
   it("totals the days read, and says how many are missing, when a day was not read", async () => {
@@ -172,13 +170,13 @@ describe("Gridtop's tenant month", () => {
     await draw(model);
     const total = model.body.totals!.usage.text;
     expect(total).toMatch(/kWh$/);
-    // Above the calendar and in its footer, each with the note.
-    expect(count(total)).toBe(2);
-    expect(count("So far · 1 day missing")).toBe(2);
-    const foot = calendar().querySelector("tfoot")!;
-    expect(foot.textContent).toContain(total);
-    expect(foot.textContent).toContain("So far · 1 day missing");
-    expect(foot.textContent).not.toContain("No data");
+    // Once, after the calendar, with the note.
+    expect(count(total)).toBe(1);
+    expect(count("So far · 1 day missing")).toBe(1);
+    const line = totalLine();
+    expect(line.textContent).toContain(total);
+    expect(line.textContent).toContain("So far · 1 day missing");
+    expect(line.textContent).not.toContain("No data");
   });
 
   it("marks every synthetic figure, and shows the host's notice once", async () => {
@@ -187,7 +185,7 @@ describe("Gridtop's tenant month", () => {
     for (const day of extDays(model).filter((d) => d.state !== "future")) {
       expect(cellOf(day.date).textContent).toContain("(synthetic)");
     }
-    expect(calendar().querySelector("tfoot")!.textContent).toContain("(synthetic)");
+    expect(totalLine().textContent).toContain("(synthetic)");
     expect(count(SYNTHETIC_NOTICE.text)).toBe(1);
     expect(count("Synthetic data: generated for demonstration")).toBe(0);
   });

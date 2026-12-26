@@ -184,6 +184,49 @@ describe("Gridtop's window bar over the tenant renderers", () => {
     expect(screen.getAllByRole("link", { name: "Help" })).toHaveLength(1);
   });
 
+  /** An element's text without what only screen readers get. */
+  const visibleText = (el: Element) => {
+    const copy = el.cloneNode(true) as Element;
+    for (const hidden of copy.querySelectorAll(".gt\\:sr-only")) hidden.remove();
+    return copy.textContent ?? "";
+  };
+
+  it("leaves the month to the bar on its own page, and names each step beside its arrow (#238)", async () => {
+    const model = monthModel();
+    withModel(model);
+    unmount = (await renderShell(GridtopGui, staff(), <ModelView gui={GridtopGui} model={model} />)).unmount;
+    await waitFor(() => expect(bespoke("month")).not.toBeNull());
+    const bar = document.querySelector<HTMLElement>("[data-window-bar]")!;
+    expect(bar.textContent).toContain("November 2026");
+    const nav = screen.getByRole("navigation", { name: "Months" });
+    const heading = within(nav).getByRole("heading", { level: 2, name: "November 2026" });
+    expect(tokens(heading)).toContain("gt:sr-only");
+    expect(tokens(nav)).toContain("gt:justify-between");
+    expect(visibleText(bespoke("month")!)).not.toContain("November 2026");
+    expect(visibleText(nav)).toContain("October 2026");
+  });
+
+  it("leaves the day to the bar on its own page, and keeps the link up to its month (#238)", async () => {
+    const model = dayModel();
+    withModel(model);
+    unmount = (await renderShell(GridtopGui, staff(), <ModelView gui={GridtopGui} model={model} />)).unmount;
+    await waitFor(() => expect(bespoke("day")).not.toBeNull());
+    const bar = document.querySelector<HTMLElement>("[data-window-bar]")!;
+    expect(bar.textContent).toContain(model.title);
+    const nav = screen.getByRole("navigation", { name: "Days" });
+    const heading = within(nav).getByRole("heading", { level: 2, name: model.title });
+    expect(tokens(heading)).toContain("gt:sr-only");
+    expect(visibleText(bespoke("day")!)).not.toContain(model.title);
+    const steps = (model.ext!.data as { previous: { label: string } | null }).previous;
+    if (steps) expect(visibleText(nav)).toContain(steps.label);
+  });
+
+  it("keeps the heading visible where the view is not the page's own", async () => {
+    unmount = (await renderInKit(<UsageMonthView model={monthModel()} kit={kit} />)).unmount;
+    const nav = screen.getByRole("navigation", { name: "Months" });
+    expect(tokens(within(nav).getByRole("heading", { level: 2, name: "November 2026" }))).not.toContain("gt:sr-only");
+  });
+
   it("names the unit in the page for a person whose title bar shows a staff organization", async () => {
     const model = monthModel({ several: true });
     withModel(model);

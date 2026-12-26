@@ -217,7 +217,7 @@ export function DiscoverDevices({ edgeDbId, openemsEdgeId }: Props) {
           disabled={isDiscovering || isSaving}
           className="rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
         >
-          {isDiscovering ? "Scanning…" : "Discover devices"}
+          {isDiscovering ? "Scanning…" : "Discover"}
         </button>
       </div>
 
