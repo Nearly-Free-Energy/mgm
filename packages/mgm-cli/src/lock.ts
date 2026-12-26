@@ -14,30 +14,36 @@
  * after a command is killed while taking it.
  *
  * When a lock is stale, never while its holder runs and keeps touching it:
+ * - Any lock: once this waiter has seen the same file (inode, tag and
+ *   modification time) unchanged for STALE_MS by its own monotonic clock
+ *   (`performance.now()`), which setting the wall clock does not move, so a
+ *   step in the waiter's own clock (NTP, or a person setting it) cannot
+ *   shorten STALE_MS. A holder touches its lock every HEARTBEAT_MS while it
+ *   holds it, which changes the modification time, so a holder that runs
+ *   keeps its lock however long it takes and however old the lock is, and
+ *   only one that has stopped, or stalled for STALE_MS (suspended with
+ *   Ctrl-Z, say), loses it. The time a touch writes is never compared with
+ *   the waiter's clock, so computers whose clocks differ judge each other's
+ *   locks correctly. A waiter that has not yet seen a lock change waits
+ *   past WAIT_MS until it can judge it, so it does not give up on a lock it
+ *   was about to find stale (judging).
  * - Taken during this boot of this computer (the same host name and boot
- *   id): once its process is gone. Its age does not count, so a holder that
- *   is slow, suspended (Ctrl-Z) or waiting on the network keeps its lock
- *   however long it takes. No clock is read, so setting the clock while the
- *   holder runs changes nothing.
- * - Any other lock (taken on another computer, with a config folder on a
- *   network disk, or on one with the same host name; taken on this one
- *   before it last started; taken where the boot id cannot be read; or with
- *   a record that cannot be read): once this waiter has seen the same file
- *   (inode, tag and modification time) unchanged for STALE_MS by its own
- *   monotonic clock (`performance.now()`), which setting the wall clock does
- *   not move, so a step in the waiter's own clock (NTP, or a person setting
- *   it) cannot shorten STALE_MS. A holder touches its lock every
- *   HEARTBEAT_MS while it holds it,
- *   which changes the modification time, so only a holder that has stopped,
- *   or stalled for STALE_MS, loses it. The time a touch writes is never
- *   compared with the waiter's clock, so computers whose clocks differ judge
- *   each other's locks correctly. A waiter that has not yet seen such a lock
- *   change waits past WAIT_MS until it can judge it, so it does not give up
- *   on a lock it was about to find stale (judging).
+ *   id): also at once, when its process is gone, so a command that was
+ *   killed holds nobody up. That its process id is in use does not keep the
+ *   lock by itself, since the id may now be another process's: a container
+ *   that restarts keeps its host name and the boot id of the computer it
+ *   runs on, and numbers its processes from 1 again, so the lock a killed
+ *   command left there names a process id that is running once more. Such
+ *   a lock is taken over by the first rule, like one from another computer
+ *   (taken with a config folder on a network disk, or on a computer with
+ *   the same host name; taken on this one before it last started; taken
+ *   where the boot id cannot be read; or with a record that cannot be
+ *   read). If holders stop touching their locks, the first rule would take
+ *   a running holder's lock: revisit it with touch and HEARTBEAT_MS.
  *
  * Removing a lock is a rename aside, a check of what was moved, and a
  * delete only of the lock judged removable (the same inode, tag and
- * modification time and, on this boot, its process still gone; or, for its
+ * modification time, and still stale by the rules above; or, for its
  * holder, still its own). Anything else that was moved is linked back into
  * place (copied back, with an exclusive create, on a file system without
  * hard links); if another command took the place meanwhile, it is left
@@ -53,9 +59,12 @@
  * Taking over a stale lock (takeOver) is done by one waiter at a time: the
  * waiter first takes `<token file>.lock.break`, by the same rules as the
  * lock itself, then checks again that the lock is the stale one it saw. A
- * break lock whose holder stalls is not taken from it while it runs; other
- * waiters wait, and give up after WAIT_MS naming the break lock. A stale
- * lock that cannot be moved (a file system that refuses) is retried until
+ * break lock is held for a few file operations and never touched, so one
+ * whose holder stalls keeps other waiters out until they have seen it
+ * unchanged for STALE_MS; one that keeps changing (waiters taking it in
+ * turn) ends their wait at WAIT_MS with an error naming it. A waiter that
+ * lost its break lock while stalled still removes only the lock it judged
+ * stale (removeIf). A stale lock that cannot be moved (a file system that refuses) is retried until
  * WAIT_MS and then named in the error, so the person can delete it.
  */
 import { execFileSync } from "node:child_process";
@@ -65,7 +74,7 @@ import { copyFile, link, open, rename, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { CliError, messageOf } from "./errors.ts";
 
-/** A lock not taken during this boot of this computer is stale once seen unchanged for this long. */
+/** A lock is stale once a waiter has seen it unchanged for this long, whoever took it and wherever. */
 export const STALE_MS = 60_000;
 /** How often a holder touches its lock while it holds it. */
 export const HEARTBEAT_MS = 10_000;
@@ -304,36 +313,50 @@ function observe(path: string, seen: Seen | null, rules: Rules): number {
   return 0;
 }
 
+/** Whether the holder of `seen` took it during this boot of this computer and its process is gone. */
+function holderGone(seen: Seen, rules: Rules): boolean {
+  return onThisBoot(seen.holder, rules) && !rules.alive(seen.holder.pid);
+}
+
 /** Whether the lock `seen` at `path` is stale (see the top of this file). */
 function isStale(path: string, seen: Seen, rules: Rules): boolean {
   const quiet = observe(path, seen, rules);
-  if (onThisBoot(seen.holder, rules)) return !rules.alive(seen.holder.pid);
-  return quiet >= STALE_MS;
+  return quiet >= STALE_MS || holderGone(seen, rules);
 }
 
-/** Whether `moved`, the lock moved aside, is still the stale lock `seen`. */
-function stillStale(moved: Seen, seen: Seen, rules: Rules): boolean {
-  if (!unchanged(moved, seen)) return false;
-  return onThisBoot(moved.holder, rules) ? !rules.alive(moved.holder.pid) : true;
+/**
+ * Whether `moved`, the lock at `path` now moved aside, is stale: the lock
+ * this waiter has watched there, untouched since, for STALE_MS, or one
+ * whose holder is gone. Read from what the waiter has watched, without
+ * recording anything, so a lock that replaced the watched one, or was
+ * touched, as it was moved is not stale by the first rule.
+ */
+function stillStale(path: string, moved: Seen, rules: Rules): boolean {
+  const watch = rules.watched.get(path);
+  const quiet = watch && unchanged(watch.seen, moved) ? rules.clock() - watch.since : 0;
+  return quiet >= STALE_MS || holderGone(moved, rules);
 }
 
 /** The longest a waiter waits for anything (see judging). */
 const LONGEST_WAIT_MS = WAIT_MS + 2 * STALE_MS;
 
 /**
- * Whether the waiter, past its WAIT_MS, is still judging a lock it cannot
- * check by process: one it has seen unchanged since its first look, which
- * it can find stale only once STALE_MS has passed. It then waits on, so a
- * command does not give up on a lock left by a command that stopped
- * elsewhere just before it could take it over, while one that changes (a
- * holder touching it) still ends the wait at WAIT_MS. Never past
+ * Whether the waiter, past its WAIT_MS, is still judging a lock: one it
+ * has seen unchanged since its first look, which it can find stale only
+ * once STALE_MS has passed. It then waits on, so a command does not give up
+ * on a lock left by a command that stopped just before it could take it
+ * over (each waiter counts for itself, so a lock every waiter gave up on at
+ * WAIT_MS would never be taken over), while one that changes (a holder
+ * touching it, within HEARTBEAT_MS) still ends the wait at WAIT_MS, as
+ * does one already found stale because its process is gone, which only a
+ * file system that refuses the move keeps in place. Never past
  * LONGEST_WAIT_MS.
  */
 function judging(rules: Rules): boolean {
   const at = rules.clock();
   if (at - rules.started > LONGEST_WAIT_MS) return false;
   for (const watch of rules.watched.values()) {
-    if (watch.firstLook && !onThisBoot(watch.seen.holder, rules) && at < watch.since + STALE_MS) return true;
+    if (watch.firstLook && !holderGone(watch.seen, rules) && at < watch.since + STALE_MS) return true;
   }
   return false;
 }
@@ -382,19 +405,25 @@ type TakeOver = { removed: true } | { removed: false; breaker: Seen | null };
 async function takeOver(lockPath: string, rules: Rules, holder: () => Holder): Promise<TakeOver> {
   const breakPath = `${lockPath}.break`;
   const mine = holder();
-  if (!(await create(breakPath, mine))) {
+  while (!(await create(breakPath, mine))) {
     const breaker = await inspect(breakPath);
     if (breaker === null) observe(breakPath, null, rules);
-    else if (isStale(breakPath, breaker, rules)) {
-      await removeIf(breakPath, (moved) => stillStale(moved, breaker, rules));
+    else if (isStale(breakPath, breaker, rules) && (await removeIf(breakPath, (moved) => stillStale(breakPath, moved, rules)))) {
+      // The stale break lock is gone, so this waiter takes it now: its wait
+      // may have ended while it judged that lock, and it would otherwise
+      // give up just as the way became free.
+      continue;
     }
     return { removed: false, breaker };
   }
   observe(breakPath, null, rules);
   try {
+    // Checked again before the move, not only after it: a lock that is no
+    // longer stale is then never moved aside, which would leave its place
+    // empty for a moment.
     const seen = await inspect(lockPath);
     if (!seen || !isStale(lockPath, seen, rules)) return { removed: false, breaker: null };
-    return { removed: await removeIf(lockPath, (moved) => stillStale(moved, seen, rules)), breaker: null };
+    return { removed: await removeIf(lockPath, (moved) => stillStale(lockPath, moved, rules)), breaker: null };
   } finally {
     await release(breakPath, mine.tag);
   }

@@ -523,40 +523,50 @@ A lock records the host name and boot id of the computer that took it (on
 Linux `/proc/sys/kernel/random/boot_id`, on macOS `kern.bootsessionuuid`;
 both change when the computer restarts and not when its clock is set).
 
-- A lock taken on this computer since it last started (the same host name
-  and boot id) is taken over only once the command that holds it has
-  stopped. How old it is, or what the clock said when it was taken, does
-  not matter: a command that is slow, suspended (Ctrl-Z) or waiting on the
-  network keeps it for as long as it runs.
-- Any other lock (taken on another computer, as with a config folder on a
-  network disk, including one with the same host name; taken on this one
-  before it last started; or taken where the boot id cannot be read) has a
-  process that cannot be checked from here. It is taken over once the
-  waiting command has seen it unchanged for 60 seconds, counted on a clock
-  that setting the time does not move (a monotonic clock), so neither a
-  step in its own clock (a time sync, or a person setting it) nor another
-  computer's clock shortens the minute. The command holding a lock touches
-  it every 10 seconds, which changes the file, so only one that has
-  stopped, or stalled for a minute (a laptop asleep), loses it. The time a
+- Any lock is taken over once the waiting command has seen it unchanged
+  for 60 seconds, counted on a clock that setting the time does not move (a
+  monotonic clock), so neither a step in its own clock (a time sync, or a
+  person setting it) nor another computer's clock shortens the minute. The
+  command holding a lock touches it every 10 seconds, which changes the
+  file, so a command that is slow or waiting on the network keeps its lock
+  for as long as it runs, however old the lock is, and only one that has
+  stopped, or stalled for a minute (suspended with Ctrl-Z, or asleep with
+  its laptop while a command on another computer waits), loses it. The time a
   touch writes is never compared with the waiting command's clock, so
   computers whose clocks differ do not take each other's locks.
+- A lock taken on this computer since it last started (the same host name
+  and boot id) is also taken over at once when no process has its process
+  id, so a command that was killed holds nobody up. A process id that is
+  in use does not keep a lock by itself, since it may be another program's
+  by now: a container that restarts keeps its host name and the boot id of
+  the computer it runs on and counts its process ids from 1 again, so the
+  lock a killed command left names an id that is running once more. That
+  lock is taken over by the first rule, a minute after the next command
+  first sees it.
+- Every other lock (taken on another computer, as with a config folder on a
+  network disk, including one with the same host name; taken on this one
+  before it last started; or taken where the boot id cannot be read) has a
+  process that cannot be checked from here, and only the first rule
+  applies to it.
 - A lock is written whole to a temporary file and then linked into place,
   so a command killed while taking it leaves no lock behind.
 
-Two limits: two computers that share a config folder and report the same
-host name and boot id (containers given the same host name on one
-computer, each with its own process ids) would check each other's process
-ids among their own; and a process id the system gives to another program
-after the holder stopped keeps its lock until you delete it, as does a
-holder that has stopped but whose parent has not yet collected it (a
-zombie process), which still counts as running.
+Two limits. A command suspended for more than a minute while it holds a
+lock (Ctrl-Z in the middle of a refresh) can lose the lock to another
+command and, once resumed, finish beside it; if both refreshed, one of them
+may be told the sign-in has ended, and `mgm login` is the way back. And two
+computers that share a config folder and report the same host name and boot
+id (containers given the same host name on one computer, each with its own
+process ids) check each other's process ids among their own, so one can
+take the other's lock at once if the id it names is not running there; give
+such containers different host names.
 
 A command waits up to 30 seconds for another's lock, then says so, naming
 the lock file and, for a command on this computer, its process id; delete
-the lock only if no `mgm` command is running. While the lock in the way is
-one whose process it cannot check and that has not changed since it
-started waiting, it waits on until it can judge it, 60 seconds after it
-first saw that lock, rather than giving up just before it could take it
+the lock only if no `mgm` command is running. While the lock in the way has
+not changed since the command first saw it, which a running command's lock
+does within 10 seconds, it waits on until it can judge it, 60 seconds after
+it first saw that lock, rather than giving up just before it could take it
 over; never more than two and a half minutes in all.
 
 Only one waiting command takes over a stale lock at a time: it first takes a
@@ -571,8 +581,9 @@ that the lock moved was a running command's (it touched or replaced its lock
 in the same instant), a third command taking the place then can run beside
 it. A command releases its own lock the same way, so it never deletes
 a lock that replaced its own. While the command taking over a lock is
-stalled, others wait for it, and give up after 30 seconds naming
-`<file>.lock.break`. A stale lock that cannot be moved (a file system that
+stalled, others wait for it until they have seen its `<file>.lock.break`
+unchanged for 60 seconds, then take that over too; if commands keep taking
+it in turn, a waiting command gives up after 30 seconds naming it. A stale lock that cannot be moved (a file system that
 refuses) is tried again until the 30 seconds are up, and the error then
 names it so you can delete it.
 
