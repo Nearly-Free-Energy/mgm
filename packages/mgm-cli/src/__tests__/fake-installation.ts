@@ -229,6 +229,8 @@ export function fakeInstallation() {
     logoutStatus: 204,
     logoutBody: "",
     refuseRefresh: false,
+    /** What the token endpoint answers a refresh with instead of its own, as a proxy or an OAuth server turned off would. */
+    refreshAnswer: null as (() => Response) | null,
     /** Organizations where the assistant plugin is off: its gate answers 409 assistant_disabled. */
     assistantOff: new Set<string>(),
     /** Every request to the installation and to Supabase, with its bearer. */
@@ -337,6 +339,7 @@ export function fakeInstallation() {
         if (form.get("grant_type") === "refresh_token") {
           state.refreshCalls += 1;
           if (state.refreshDelayMs) await new Promise((resolve) => setTimeout(resolve, state.refreshDelayMs));
+          if (state.refreshAnswer) return state.refreshAnswer();
           const valid = client === AGENT_CLIENT_ID ? state.agentRefreshToken : state.refreshToken;
           if (state.refuseRefresh || form.get("refresh_token") !== valid) {
             return json({ error: "invalid_grant", error_description: "Invalid Refresh Token: Already Used" }, 400);
