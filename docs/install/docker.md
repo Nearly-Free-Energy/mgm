@@ -68,7 +68,7 @@ cd mgm
 
 Then open `http://localhost:3000`, enter `admin@example.org`, choose **Email me a sign-in link**, open the email in the mail catcher at `http://localhost:8025`, open its link and choose **Continue**.
 
-The stack is six containers plus a mail catcher, on host ports `3000`, `54321` and `8025`: Postgres, Supabase Auth (GoTrue), PostgREST, Kong, a one-off migration job, and the MGM application built from the `Dockerfile`. Data persistence, resetting and troubleshooting are in [Setup and configuration](/setup).
+The stack is six containers plus a mail catcher, on host ports `3000`, `54321` and `8025` unless `MGM_APP_PORT`, `MGM_SUPABASE_PORT` and `MGM_MAIL_PORT` choose others: Postgres, Supabase Auth (GoTrue), PostgREST, Kong, a one-off migration job, and the MGM application built from the `Dockerfile`. Data persistence, resetting and troubleshooting are in [Setup and configuration](/setup).
 
 ::: warning For testing only
 This is not Supabase Cloud and not a production stack.
