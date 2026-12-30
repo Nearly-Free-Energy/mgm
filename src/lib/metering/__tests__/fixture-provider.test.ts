@@ -46,6 +46,33 @@ describe("FixtureMeteringProvider", () => {
   it("marks itself synthetic", () => {
     expect(new FixtureMeteringProvider([]).synthetic).toBe(true);
   });
+
+  describe("with a readings generator", () => {
+    const synthetic = {
+      ...request,
+      devices: [{ id: "device-1", edgeOpenemsId: `${SYNTHETIC_EDGE_ID_PREFIX}1`, componentId: "meter-1" }],
+    };
+
+    it("answers from the generator for devices on synthetic edges", async () => {
+      const readings = vi.fn(() => [
+        { deviceId: "device-1", usageKwh: null, startDate: request.startDate, endDate: request.endDate },
+      ]);
+      const provider = new FixtureMeteringProvider([], { readings });
+      await expect(provider.getReadings(synthetic)).resolves.toEqual([
+        { deviceId: "device-1", usageKwh: null, startDate: request.startDate, endDate: request.endDate },
+      ]);
+      expect(readings).toHaveBeenCalledWith(synthetic);
+    });
+
+    it("refuses a device on a real edge before generating anything", async () => {
+      const readings = vi.fn(() => []);
+      const provider = new FixtureMeteringProvider([], { readings });
+      await expect(
+        provider.getReadings({ ...synthetic, devices: [...synthetic.devices, ...request.devices] })
+      ).rejects.toMatchObject({ code: "METERING_INVALID_DATA", statusCode: 400 });
+      expect(readings).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("the reserved edge id prefix", () => {

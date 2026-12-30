@@ -34,6 +34,12 @@ export type FixtureProviderOptions = {
    * may throw a MeteringError to stand for a source that cannot be read.
    */
   siteNow?: (request: SiteNowRequest) => SiteNow;
+  /**
+   * Generates billing readings; with it, getReadings answers from it for
+   * devices on synthetic edges instead of from the fixed `readings` list.
+   * It may throw a MeteringError for a device it has no reading for.
+   */
+  readings?: (request: MeteringReadRequest) => DeviceReading[];
 };
 
 export type FixtureReading = {
@@ -130,6 +136,19 @@ export class FixtureMeteringProvider implements MeteringProvider {
   }
 
   async getReadings(request: MeteringReadRequest): Promise<DeviceReading[]> {
+    if (this.options.readings) {
+      for (const device of request.devices) {
+        if (!isSyntheticEdgeId(device.edgeOpenemsId)) {
+          throw new MeteringError(
+            `Synthetic billing readings are generated only for edges whose id starts with ${SYNTHETIC_EDGE_ID_PREFIX}`,
+            "METERING_INVALID_DATA",
+            400,
+            { deviceId: device.id, microgridId: request.microgridId }
+          );
+        }
+      }
+      return this.options.readings(request);
+    }
     return request.devices.map((device) => {
       const reading = this.readings.find(
         (candidate) =>

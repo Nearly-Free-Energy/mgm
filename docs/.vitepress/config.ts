@@ -210,6 +210,7 @@ const reference: DefaultTheme.SidebarItem[] = [
       { text: "ADR-002 CI build gate and merge controls", link: "/adr/ADR-002-ci-build-gate-and-merge-controls" },
       { text: "ADR-003 Runtime public configuration", link: "/adr/ADR-003-runtime-public-configuration" },
       { text: "ADR-004 CI Supabase image source", link: "/adr/ADR-004-ci-supabase-image-source" },
+      { text: "ADR-005 Synthetic billing readings", link: "/adr/ADR-005-synthetic-metering-plugin" },
       { text: "ADR-006 GUI contract v0", link: "/adr/ADR-006-gui-contract-v0" },
       { text: "ADR-007 Agentic operation and the model data boundary", link: "/adr/ADR-007-agentic-operation-and-model-data-boundary" },
       { text: "ADR-008 Sign-in for clients that are not a browser", link: "/adr/ADR-008-sign-in-for-clients-that-are-not-a-browser" },

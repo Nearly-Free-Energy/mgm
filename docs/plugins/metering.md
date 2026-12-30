@@ -40,7 +40,7 @@ It owns four tables: edges, devices, the dated links between tenants and devices
 - **Keycloak token endpoints must be approved by the installation.** Before a microgrid can use Keycloak client credentials, the server's `OPENEMS_KEYCLOAK_TOKEN_URLS` must list the exact HTTPS token endpoint. Unlisted endpoints are refused and redirects are rejected.
 - **Stored credentials need the installation's encryption key.** See the [credential encryption key runbook](/runbooks/dek) before a first install or a restore.
 - **Stored readings are insert-only for signed-in users.** Nobody signed in, super admins included, can change or delete a stored reading. A device's readings go only when the device itself is deleted.
-- **Synthetic data is available for trying MGM without a site.** With `MGM_METERING_FIXTURES` on, a microgrid whose edges all have an id starting with `SYNTHETIC-EDGE-` is served generated data. It cannot be billed. See [Synthetic site data](/setup#synthetic-site-data).
+- **Synthetic data is available for trying MGM without a site.** With `MGM_METERING_FIXTURES` on, a microgrid whose edges all have an id starting with `SYNTHETIC-EDGE-` is served generated data. Only the demonstration meters that `supabase/scripts/load-synthetic-demo.sql` loads can be billed. See [Synthetic site data](/setup#synthetic-site-data) and [Synthetic billing demonstration](/setup#synthetic-billing-demonstration).
 
 ## Learn more
 
