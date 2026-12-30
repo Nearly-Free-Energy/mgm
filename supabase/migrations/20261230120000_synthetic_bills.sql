@@ -14,11 +14,20 @@
 --      write under RLS, the service role) can set or clear it. Once true it
 --      stays true: deleting the device or the edge sets device_id to NULL,
 --      and renaming the edge would not make the readings real.
---   2. A payment attempt for a synthetic bill is refused unless its
---      merchant account's provider is 'synthetic'. Every online settlement
---      goes through an attempt (fn_payment_reserve_checkout creates it,
---      fn_payment_commit_verification and fn_payment_reconcile settle it),
---      so a real provider can never collect for, or settle, a synthetic bill.
+--      The mark follows the bill's device_id, which its writer chooses. MGM's
+--      billing engine writes the meter it read; a person who calls the bill
+--      functions or writes the table directly, within their own access, can
+--      name no meter, and that bill is not marked.
+--   2. A new payment attempt for a synthetic bill is refused unless its
+--      merchant account's provider is 'synthetic', and so is moving an
+--      attempt to such a bill or to a real provider's account. Every online
+--      payment starts with an attempt (fn_payment_reserve_checkout creates
+--      it), so no new payment through a real provider can be opened for a
+--      synthetic bill. The one exception is an attempt opened before this
+--      migration for a bill the backfill below marks: it can still be
+--      verified and reconciled (fn_payment_commit_verification,
+--      fn_payment_reconcile), because money taken through it must stay
+--      accounted for.
 --      No synthetic payment provider exists yet:
 --      payment_merchant_accounts_provider_known (00065) admits 'pesapal'
 --      only, so for now a synthetic bill cannot be paid online at all. A
@@ -35,6 +44,9 @@
 -- by hand (PATCH .../payment-status, fn_apply_payment_event) is a person
 -- recording money they received, not a payment provider, and is left as it
 -- is.
+--
+-- The mark stops payment providers only. The ERPNext job reads issued bills
+-- by organization and closed period, so it drafts a marked bill like any other.
 --
 -- The prefix is SYNTHETIC_EDGE_ID_PREFIX in src/lib/metering/fixture-provider.ts.
 -- If it changes there, change it here in a new migration.
@@ -117,7 +129,7 @@ BEGIN
   THEN
     RAISE EXCEPTION 'synthetic_bill: only a synthetic payment provider can collect for a bill built from synthetic readings'
       USING ERRCODE = 'P0001',
-            HINT = 'Bills from synthetic readings are for demonstration; no real payment provider may settle them (ADR-005).';
+            HINT = 'Bills from synthetic readings are for demonstration; no real payment provider may open a payment for them (ADR-005).';
   END IF;
   RETURN NEW;
 END;

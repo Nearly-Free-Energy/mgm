@@ -76,29 +76,39 @@ was left: billing readings and a dataset to bill.
    edges is refused (409). The loader runs as the database owner and is the
    intended way to create the demonstration edge.
 7. **Bills from synthetic readings are marked, and only a synthetic payment
-   provider may settle them** (#506). `billing_line_items.synthetic` is true
-   for a bill whose meter is on a `SYNTHETIC-EDGE-` edge. A trigger
-   (`trg_billing_line_item_mark_synthetic`, migration `20261230120000`) sets
-   it on every insert and update, whatever the writer sends, and once true it
-   stays true, even when the device or edge is later deleted. The marker is by
-   meter, not by reading source, so a bill typed in by hand for a
-   demonstration meter is marked too. A second trigger
-   (`trg_payment_attempt_synthetic_guard`) refuses a payment attempt for a
-   marked bill unless its merchant account's provider is `synthetic`. Every
-   online settlement goes through an attempt (reserve, verify, reconcile), so
-   no real provider can collect for or settle such a bill. The Payments
-   capability refuses the same case first, before it reuses or reserves an
-   attempt, with `payments_synthetic_bill` (409), which the pay page shows as
-   "pay your operator the usual way" (`providerMayCollect`,
+   provider may open a payment for them** (#506).
+   `billing_line_items.synthetic` is true for a bill whose meter is on a
+   `SYNTHETIC-EDGE-` edge. A trigger (`trg_billing_line_item_mark_synthetic`,
+   migration `20261230120000`) sets it on every insert and update, whatever
+   the writer sends, and once true it stays true, even when the device or edge
+   is later deleted. The marker is by meter, not by reading source, so a bill
+   typed in by hand for a demonstration meter is marked too. The marker
+   follows the bill's `device_id`, which its writer chooses: the billing
+   engine writes the meter it read, and a bill written directly with no meter
+   is not marked. A second trigger (`trg_payment_attempt_synthetic_guard`)
+   refuses a new payment attempt for a marked bill, or moving one to it,
+   unless its merchant account's provider is `synthetic`. Every online payment
+   starts with an attempt, so no new payment through a real provider can be
+   opened for such a bill. The one exception is an attempt opened before the
+   migration for a bill its backfill marked: it can still be verified and
+   reconciled, because money taken through it must stay accounted for. The
+   Payments capability refuses the same case first, before it reuses or
+   reserves an attempt, with `payments_synthetic_bill` (409), which the pay
+   page shows as "pay your operator the usual way" (`providerMayCollect`,
    `SYNTHETIC_PAYMENT_PROVIDER` in `src/lib/payments/providers/types.ts`). No
    synthetic payment provider exists yet, and `payment_merchant_accounts`
    admits `pesapal` only, so today a marked bill cannot be paid online at all;
    a synthetic payment provider adds its name to that constraint and to the
    registry, and the guard needs no change. Recording a payment by hand
    (`PATCH .../payment-status`) is a person recording money received, not a
-   provider, and is not restricted. If decision 6's direct insert puts a
-   `SYNTHETIC-EDGE-` edge on a real microgrid, its meters' bills are marked and
-   cannot be paid online: it fails closed.
+   provider, and is not restricted. The marker stops payment providers, not
+   ERPNext (ADR-012): `issued-invoice-reader.ts` reads an organization's
+   closed periods and does not look at the marker, so marked bills are drafted
+   in its books where invoices are turned on. The loader refuses such an
+   organization (decision 5), but nothing stops ERPNext being turned on later.
+   If decision 6's direct insert puts a `SYNTHETIC-EDGE-` edge on a real
+   microgrid, its meters' bills are marked and cannot be paid online: it fails
+   closed.
 
 ## Consequences
 
