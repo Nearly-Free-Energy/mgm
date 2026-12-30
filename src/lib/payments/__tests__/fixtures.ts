@@ -41,6 +41,7 @@ export function baseRepo(overrides: Partial<PaymentsRepository> = {}): PaymentsR
       contactFirstName: "Aaron",
       contactLastName: "NFE",
       periodLabel: "2026-09-01 – 2026-09-30",
+      synthetic: false,
     }),
     resolveMerchantAccount: async () => ({
       ok: true as const,

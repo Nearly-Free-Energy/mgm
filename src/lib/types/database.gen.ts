@@ -149,6 +149,7 @@ export type Database = {
           service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          synthetic: boolean
           tax_amount: number | null
           tax_rate: number | null
           tenant_id: string
@@ -182,6 +183,7 @@ export type Database = {
           service_charge_amount?: number | null
           short_slug?: string | null
           start_kwh?: number | null
+          synthetic?: boolean
           tax_amount?: number | null
           tax_rate?: number | null
           tenant_id: string
@@ -214,6 +216,7 @@ export type Database = {
           service_charge_amount?: number | null
           short_slug?: string | null
           start_kwh?: number | null
+          synthetic?: boolean
           tax_amount?: number | null
           tax_rate?: number | null
           tenant_id?: string
@@ -3302,6 +3305,7 @@ export type Database = {
           service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          synthetic: boolean
           tax_amount: number | null
           tax_rate: number | null
           tenant_id: string
@@ -4553,6 +4557,7 @@ export type Database = {
           service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          synthetic: boolean
           tax_amount: number | null
           tax_rate: number | null
           tenant_id: string
@@ -4611,6 +4616,7 @@ export type Database = {
           service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          synthetic: boolean
           tax_amount: number | null
           tax_rate: number | null
           tenant_id: string
@@ -4670,6 +4676,7 @@ export type Database = {
           service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          synthetic: boolean
           tax_amount: number | null
           tax_rate: number | null
           tenant_id: string

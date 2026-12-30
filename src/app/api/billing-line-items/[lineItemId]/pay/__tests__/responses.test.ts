@@ -331,6 +331,7 @@ describe("pressing Pay keeps the link's statuses, headers and audit lines, with 
     [409, "pesapal_disabled"],
     [409, "payments_not_configured"],
     [409, "payments_account_disabled"],
+    [409, "payments_synthetic_bill"],
     [503, "payments_gate_unavailable"],
     [409, "payments_override_broken"],
     [409, "payments_needs_reconciliation"],
@@ -439,7 +440,13 @@ describe("the payment link's refusal pages", () => {
     },
   );
 
-  const ONLINE_PAYMENT_OFF = ["payments_disabled", "pesapal_disabled", "payments_not_configured", "payments_account_disabled"];
+  const ONLINE_PAYMENT_OFF = [
+    "payments_disabled",
+    "pesapal_disabled",
+    "payments_not_configured",
+    "payments_account_disabled",
+    "payments_synthetic_bill",
+  ];
 
   it("names only refusal codes the Payments capability returns", () => {
     const capability = readFileSync(path.resolve(__dirname, "../../../../../../lib/payments/capability.ts"), "utf8");

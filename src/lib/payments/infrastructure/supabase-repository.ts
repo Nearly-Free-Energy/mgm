@@ -138,7 +138,7 @@ export function createSupabasePaymentsRepository(
     async loadBillSnapshot(lineItemId: string): Promise<BillSnapshot | null> {
       const { data: item, error: itemError } = await supabase
         .from("billing_line_items")
-        .select("id, tenant_id, total_amount, updated_at, payment_status, billing_period_id")
+        .select("id, tenant_id, total_amount, updated_at, payment_status, billing_period_id, synthetic")
         .eq("id", lineItemId)
         .maybeSingle<{
           id: string;
@@ -147,6 +147,7 @@ export function createSupabasePaymentsRepository(
           payment_status: string;
           updated_at: string | null;
           billing_period_id: string;
+          synthetic: boolean;
         }>();
       if (itemError) throw new Error("Could not load bill");
       if (!item) return null;
@@ -200,6 +201,9 @@ export function createSupabasePaymentsRepository(
         contactFirstName: parts[0] ?? "",
         contactLastName: parts.slice(1).join(" "),
         periodLabel: billPeriodLabel(period.start_date, period.end_date),
+        // Anything but an explicit false reads as synthetic, so a bill is
+        // never offered to a real provider by mistake.
+        synthetic: item.synthetic !== false,
       };
     },
 
