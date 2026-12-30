@@ -1143,7 +1143,11 @@ so it cannot be pasted into the Supabase SQL editor), and the id of the
 organization to load into: the id in the address `/organizations/<id>` when
 you open the organization in MGM. Use an organization for demonstrations.
 The script refuses an organization that has a live (enabled, non-sandbox)
-merchant account, and one that already holds the dataset.
+merchant account, one whose ERPNext connection has customers or invoices
+turned on (verified or not), and one that already holds the dataset. Nothing
+stops ERPNext being turned on after the load, which would record the synthetic
+tenants and draft their bills in the books, so keep it off in this
+organization.
 
 1. Load the dataset. On the dev path, with the database URL from
    [Local Supabase Services](#local-supabase-services) or
@@ -1188,7 +1192,8 @@ merchant account, and one that already holds the dataset.
    Bills for 001 to 006 multiply that usage by your tariff, with no meter
    start or end reading. 007 and 008 get no usable reading, never zero.
    Meter 007 is missing only on 30 September, so a period that ends
-   earlier bills it.
+   earlier bills it. A period whose last day has not ended yet, in the
+   microgrid's timezone, has no usable reading for any meter.
 
 What to expect: the microgrid's overview has no OpenEMS backend, so its
 health banner and OpenEMS wording do not apply to it. A tenant's usage
@@ -1196,7 +1201,8 @@ views show other generated figures (`meter-energy.ts`), which do not add up
 to the bill. The community has a payment override with no merchant account
 on purpose, so its bills cannot be paid through a real checkout; payments
 show it as a broken override. Changing the seed or the generator in the code
-changes these bills when they are regenerated, closed periods included.
+changes the bills of a draft period when they are generated again. A closed
+period refuses that, and its bills keep the figures they were closed with.
 `POST /api/metering/readings` still reads only OpenEMS, so it answers 503
 for this microgrid.
 
