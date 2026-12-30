@@ -58,9 +58,17 @@ const connection: MeteringConnection = {
   discover: async () => [],
 };
 
-/** A client whose edges read answers these `openems_edge_id`s. */
+/**
+ * A client whose edges read answers these `openems_edge_id`s, and whose
+ * microgrid has no OpenEMS connection stored.
+ */
 function edgesClient(...ids: string[]) {
-  const eq = vi.fn(async () => ({ data: ids.map((openems_edge_id) => ({ openems_edge_id })), error: null }));
+  const rows = { data: ids.map((openems_edge_id) => ({ openems_edge_id })), error: null };
+  const eq = vi.fn(() =>
+    Object.assign(Promise.resolve(rows), {
+      maybeSingle: async () => ({ data: null, error: null }),
+    })
+  );
   return { from: vi.fn(() => ({ select: vi.fn(() => ({ eq })) })) } as never;
 }
 
@@ -163,6 +171,8 @@ describe("getConsumption: the microgrid's own provider (#507)", () => {
     const result = await capability.getConsumption(QUERY);
     expect(resolve).toHaveBeenCalledWith("openems");
     expect(resolve).not.toHaveBeenCalledWith("synthetic");
-    expect(result.ok).toBe(false);
+    // OpenEMS's own refusal: this microgrid has no connection stored.
+    expect(result).toMatchObject({ ok: false, status: 503, code: "METERING_CONFIGURATION" });
+    expect(result.ok || result.message).toBe("Metering provider is not configured for this microgrid");
   });
 });

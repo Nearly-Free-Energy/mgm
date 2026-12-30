@@ -283,7 +283,8 @@ export class MeteringCapability implements MeteringCapabilityContract {
     private readonly connection: MeteringConnection,
     private readonly isActive: () => boolean,
     /**
-     * Picks the provider for a microgrid's site day; compose.ts binds it to
+     * Picks a microgrid's own provider, for its site day and for a
+     * consumption read that names none; compose.ts binds it to
      * `meteringProviders.select`. The default keeps OpenEMS.
      */
     private readonly selectProvider: (
