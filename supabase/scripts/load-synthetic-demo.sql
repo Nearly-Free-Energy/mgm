@@ -29,7 +29,11 @@
 --     dataset is loaded once per organization; renaming it does not get past
 --     this),
 --   * an organization with a live (non-sandbox, enabled) merchant account,
---     because bills from generated readings must never reach a real checkout.
+--     because bills from generated readings must never reach a real checkout,
+--   * an organization whose ERPNext connection records customers or invoices,
+--     because the synthetic tenants and their bills would be written to real
+--     books. A connection that is not verified is refused too: it keeps its
+--     selection, and records again once a connection test passes.
 --
 -- Every name and identifier is invented; no real customer, meter or site.
 --
@@ -90,6 +94,14 @@ BEGIN
     WHERE org_id = v_org AND NOT disabled AND NOT sandbox
   ) THEN
     RAISE EXCEPTION 'Refusing to load: organization % has a live merchant account; load the demonstration into an organization without one', v_org;
+  END IF;
+  -- Whatever verified_version says, and with the plugin off too: both can
+  -- change later without anyone choosing the modes again.
+  IF EXISTS (
+    SELECT 1 FROM public.erpnext_connections
+    WHERE org_id = v_org AND (customers_mode <> 'off' OR invoices_mode <> 'off')
+  ) THEN
+    RAISE EXCEPTION 'Refusing to load: organization % records customers or invoices in ERPNext; load the demonstration into an organization that does not', v_org;
   END IF;
 
   INSERT INTO public.communities (org_id, name)
