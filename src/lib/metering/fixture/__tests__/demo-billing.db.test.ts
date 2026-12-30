@@ -13,16 +13,21 @@
  * 20261230120000, #506), the marker cannot be cleared, and the database
  * refuses a payment attempt for one through a real provider's merchant
  * account; a bill on no synthetic meter is not marked and still takes one.
+ * The marker is the same for a bill the manager writes directly, and the
+ * migration's backfill marks the bills stored before it.
  *
  * Self-fixturing. Requires a running local Supabase (same harness as
  * rls.test.ts).
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   assertEnvironmentReady,
   cleanupTestData,
   createTestUser,
+  runAsDatabaseOwner,
   serviceClient,
   shouldSkip,
   type TestUser,
@@ -52,6 +57,8 @@ const device = (n: number) => `de3b0000-0000-4000-8007-${String(n).padStart(12, 
 const MERCHANT = "de3b0000-0000-4000-8008-000000000001";
 const REAL_BILL = "de3b0000-0000-4000-8005-000000000001";
 const EMAIL = "demo-billing-db-manager@test.local";
+/** The migration whose backfill a test below replays. */
+const MARK_MIGRATION = "20261230120000_synthetic_bills.sql";
 /** UGX per kWh, one tier, no fixed charge or tax. */
 const RATE = 1000;
 
@@ -227,6 +234,73 @@ describe.skipIf(shouldSkip())("the synthetic billing demonstration (live databas
         .select("id", { count: "exact", head: true })
         .eq("line_item_id", bill.id);
       expect(count).toBe(0);
+    });
+
+    it("marks a bill the manager writes directly, which they cannot unmark", async () => {
+      // As `authenticated`, under row-level security, not the service role.
+      // Meter 007 has no bill from readings; this one is typed in for it.
+      const inserted = await manager.client
+        .from("billing_line_items")
+        .insert({
+          billing_period_id: PERIOD,
+          tenant_id: tenant(7),
+          device_id: device(7),
+          start_kwh: 0,
+          end_kwh: 10,
+          usage_kwh: 10,
+          total_amount: 10 * RATE,
+          reading_source: "manual",
+          synthetic: false,
+        })
+        .select("id, synthetic")
+        .single();
+      expect(inserted.error).toBeNull();
+      expect(inserted.data?.synthetic).toBe(true);
+
+      // Neither clearing the marker nor taking the meter off the bill does.
+      for (const change of [{ synthetic: false }, { device_id: null }]) {
+        const updated = await manager.client
+          .from("billing_line_items")
+          .update(change)
+          .eq("id", inserted.data!.id)
+          .select("synthetic");
+        expect(updated.error).toBeNull();
+        expect(updated.data).toEqual([{ synthetic: true }]);
+      }
+    });
+
+    it("the backfill marks stored bills on synthetic meters and no other bill", () => {
+      // The migration's own statement, replayed over this period's bills
+      // with their marker taken off, as bills stored before it had none, in
+      // a transaction the exception carrying the result rolls back.
+      const sql = readFileSync(join(process.cwd(), "supabase", "migrations", MARK_MIGRATION), "utf8");
+      const backfill = sql.match(/^UPDATE billing_line_items b\nSET synthetic = true[\s\S]*?;/gm) ?? [];
+      expect(backfill, "the migration's backfill statement").toHaveLength(1);
+      const marked = `SELECT coalesce(string_agg(right(tenant_id::text, 1), ',' ORDER BY tenant_id), 'none')
+        FROM public.billing_line_items WHERE billing_period_id = '${PERIOD}' AND tenant_id IN ('${[1, 2, 3, 4, 5, 6, 8].map(tenant).join("', '")}') AND synthetic`;
+      const result = runAsDatabaseOwner(
+        [
+          "DO $backfill$",
+          "DECLARE v_before text; v_after text;",
+          "BEGIN",
+          // A bill with no meter, unless the test below has written it.
+          "  INSERT INTO public.billing_line_items (billing_period_id, tenant_id, start_kwh, end_kwh, usage_kwh, total_amount, reading_source)",
+          `    VALUES ('${PERIOD}', '${tenant(8)}', 0, 10, 10, ${10 * RATE}, 'manual') ON CONFLICT (billing_period_id, tenant_id) DO NOTHING;`,
+          "  ALTER TABLE public.billing_line_items DISABLE TRIGGER trg_billing_line_item_mark_synthetic;",
+          `  UPDATE public.billing_line_items SET synthetic = false WHERE billing_period_id = '${PERIOD}';`,
+          "  ALTER TABLE public.billing_line_items ENABLE TRIGGER trg_billing_line_item_mark_synthetic;",
+          `  v_before := (${marked});`,
+          `  ${backfill[0]}`,
+          `  v_after := (${marked});`,
+          "  RAISE EXCEPTION 'backfill-result:%:%:end', v_before, v_after;",
+          "END",
+          "$backfill$",
+        ].join("\n"),
+      );
+      expect(result.ok).toBe(false);
+      const match = /backfill-result:([^:]*):([^:]*):end/.exec(result.output);
+      expect(match, result.output).not.toBeNull();
+      expect(match!.slice(1)).toEqual(["none", "1,2,3,4,5,6"]);
     });
 
     it("does not mark a bill on no synthetic meter, which a real provider can still collect for", async () => {
