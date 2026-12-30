@@ -15,9 +15,19 @@
  *   so a reader never sees half a file. The check refuses a file the file
  *   system left readable by others (some report every file as 0777), and
  *   deletes it.
- * - Every read opens the file without following a symbolic link and refuses
- *   one that is not a regular file of this user's that only this user can
- *   read, saying why.
+ * - Every read opens the file without following a symbolic link (and
+ *   without waiting on a FIFO) and refuses one that is not a regular file of
+ *   this user's that only this user can read, saying why. It also checks the
+ *   folders from the base down to the file, as a write does, but changes
+ *   nothing.
+ * - The checks cover the base and what is under it, not the folders above
+ *   it. A write narrows a folder of the base's that others can list to 0700;
+ *   a folder others can write to is refused instead, since its files may
+ *   have been changed.
+ * - On macOS each file and folder's access list is checked too
+ *   (access-list.ts): an entry that allows anyone but this user anything is
+ *   refused on a read and removed from what mgm owns on a write, and a list
+ *   mgm cannot read whole is refused.
  *
  * Windows is refused for now (assertSupportedPlatform): Node reports every
  * file there as readable by everyone, so the owner-only check cannot be made
@@ -25,11 +35,14 @@
  * (#297).
  */
 import { constants } from "node:fs";
-import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
-import { dirname, join, relative, sep } from "node:path";
+import { userInfo } from "node:os";
+import { basename, dirname, join, relative, sep } from "node:path";
 import type { ClientKind } from "../../../src/lib/auth/discovery-answer.ts";
-import { CliError } from "./errors.ts";
+import { type Runner, allowEntries, removeAccessList, runProgram } from "./access-list.ts";
+import { CliError, messageOf } from "./errors.ts";
+import { usableUrl } from "./http.ts";
 import { type LockOptions, withFileLock } from "./lock.ts";
 
 export type { ClientKind };
@@ -107,26 +120,48 @@ const FILE_MODE = 0o600;
 const DIRECTORY_MODE = 0o700;
 
 /**
+ * Where the store runs: the platform, how it runs a program, and the user
+ * name whose own entries an access list may carry (for macOS access lists).
+ */
+export type StoreOptions = { platform?: string; run?: Runner; user?: string | null };
+
+function currentUserName(): string | null {
+  try {
+    return userInfo().username;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The checks and writes, for one user. `uid` is the user's id, or
  * undefined where the platform has none (the owner check is then skipped).
  */
 export class Store {
   readonly base: string;
   private readonly uid: number | undefined;
+  private readonly platform: string;
+  private readonly run: Runner;
+  private readonly user: string | null;
 
-  constructor(base: string, uid: number | undefined) {
+  constructor(base: string, uid: number | undefined, options: StoreOptions = {}) {
     this.base = base;
     this.uid = uid;
+    this.platform = options.platform ?? process.platform;
+    this.run = options.run ?? runProgram;
+    this.user = options.user !== undefined ? options.user : currentUserName();
   }
 
   /**
-   * Makes `dir` and every directory between it and the base, 0700, and
-   * refuses one that is a symbolic link, belongs to someone else, or that
-   * others may write to (they could then replace a token file).
+   * Checks `dir` and every directory between it and the base, and returns
+   * them, base first. Refuses one that is a symbolic link, belongs to
+   * someone else, or that others may write to (they could then replace a
+   * token file). With `narrow`, one others may only list or enter is made
+   * 0700.
    */
-  async privateDirectory(dir: string): Promise<void> {
-    await mkdir(dir, { recursive: true, mode: DIRECTORY_MODE });
+  private async directories(dir: string, narrow: boolean): Promise<string[]> {
     const steps = relative(this.base, dir).split(sep).filter(Boolean);
+    const dirs: string[] = [];
     let current = this.base;
     for (const step of [null, ...steps]) {
       if (step) current = join(current, step);
@@ -140,7 +175,53 @@ export class Store {
       if ((st.mode & 0o022) !== 0) {
         throw new CliError("unsafe_directory", `Others can write to ${current}. Run: chmod 700 '${current}'`);
       }
+      if (narrow && (st.mode & 0o077) !== 0) await chmod(current, DIRECTORY_MODE);
+      dirs.push(current);
     }
+    return dirs;
+  }
+
+  /** On macOS, the access-list entries that allow anyone but this user anything, by path (access-list.ts); nothing elsewhere. */
+  private accessAllowed(paths: string[]): Map<string, string[]> {
+    if (this.platform !== "darwin") return new Map();
+    try {
+      return allowEntries(this.run, paths, this.user);
+    } catch (error) {
+      throw new CliError("unsafe_file", `mgm could not read the access list of ${paths.join(", ")} (${messageOf(error)}), so it will not use them.`);
+    }
+  }
+
+  /**
+   * On macOS, removes the access list of each of `paths` (all mgm's own)
+   * that allows anyone but this user anything, and refuses one whose list stays.
+   */
+  private narrowAccessLists(paths: string[], code: "unsafe_directory" | "unsafe_file"): void {
+    const found = this.accessAllowed(paths);
+    if (found.size === 0) return;
+    for (const path of found.keys()) {
+      try {
+        removeAccessList(this.run, path);
+      } catch {
+        // Checked again below.
+      }
+    }
+    const [left] = this.accessAllowed([...found.keys()]);
+    if (left) {
+      throw new CliError(
+        code,
+        `mgm could not remove the access list of ${left[0]}, which lets others in (${left[1].join("; ")}), so it saved nothing. Run: chmod -N '${left[0]}'`,
+      );
+    }
+  }
+
+  /**
+   * Makes `dir` and every directory between it and the base, 0700 (see
+   * directories), and on macOS removes any access list of theirs that
+   * allows anyone but this user anything.
+   */
+  async privateDirectory(dir: string): Promise<void> {
+    await mkdir(dir, { recursive: true, mode: DIRECTORY_MODE });
+    this.narrowAccessLists(await this.directories(dir, true), "unsafe_directory");
   }
 
   /** Writes `text` to `path`, readable and writable by this user only, replacing it whole. */
@@ -159,6 +240,7 @@ export class Store {
           `mgm could not make ${path} readable only by you (the file system gave it mode ${(st.mode & 0o777).toString(8)}), so it saved nothing. Keep mgm's files on a disk with Unix permissions, for example by setting XDG_CONFIG_HOME to a folder on one.`,
         );
       }
+      this.narrowAccessLists([temporary], "unsafe_file");
       await handle.close();
       await rename(temporary, path);
       renamed = true;
@@ -172,18 +254,24 @@ export class Store {
 
   /**
    * The text of `path`, or null when there is none. Refuses a symbolic link,
-   * a file of another user's, and a file others can read or write.
+   * a file of another user's, a file others can read or write, and a file in
+   * a folder that directories refuses; on macOS also a file or folder whose
+   * access list allows anyone but this user anything.
    */
   async readPrivate(path: string): Promise<string | null> {
     let handle;
     try {
-      handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT") return null;
       if (code === "ELOOP") {
         throw new CliError("unsafe_file", `${path} is a symbolic link, so mgm will not read it. Delete it and run mgm login again.`);
       }
+      // A folder above it this user cannot read, or one that is not a
+      // folder: the folder check says which and what to do, where the raw
+      // error would not.
+      if (code === "EACCES" || code === "ENOTDIR") await this.directories(dirname(path), false);
       throw error;
     }
     try {
@@ -196,6 +284,21 @@ export class Store {
         throw new CliError(
           "unsafe_file",
           `Others can read ${path} (mode ${(st.mode & 0o777).toString(8)}), so mgm will not use it. Run: chmod 600 '${path}'. If someone else may have read it, revoke the app from Connected apps in MGM and run mgm login again.`,
+        );
+      }
+      const dirs = await this.directories(dirname(path), false);
+      const found = this.accessAllowed([path, ...dirs]);
+      const onFile = found.get(path);
+      if (onFile) {
+        throw new CliError(
+          "unsafe_file",
+          `Others may read ${path}: its access list allows ${onFile.join("; ")}. So mgm will not use it. Run: chmod -N '${path}'. If someone else may have read it, revoke the app from Connected apps in MGM and run mgm login again.`,
+        );
+      }
+      for (const [dir, entries] of found) {
+        throw new CliError(
+          "unsafe_directory",
+          `The access list of ${dir} lets others in (${entries.join("; ")}), so mgm will not use the files in it. Run: chmod -N '${dir}'`,
         );
       }
       return await handle.readFile("utf8");
@@ -240,15 +343,49 @@ export class Store {
     if (
       file?.v !== 1 ||
       typeof file.installation !== "string" ||
+      typeof file.supabase_url !== "string" ||
       typeof file.access_token !== "string" ||
       typeof file.refresh_token !== "string" ||
       typeof file.client_id !== "string" ||
       typeof file.token_url !== "string" ||
       typeof file.anon_key !== "string" ||
       typeof file.expires_at !== "number" ||
+      typeof file.user !== "object" ||
+      file.user === null ||
       (file.kind !== "operator" && file.kind !== "agent")
     ) {
       throw new CliError("bad_token_file", `${path} is not a token file this mgm can read. Run mgm login again.`);
+    }
+    // The addresses a token is sent to, held to the rules mgm login checked
+    // them by (discovery.ts), so an edited file sends its token nowhere else.
+    for (const key of ["installation", "supabase_url", "token_url"] as const) {
+      if (!usableUrl(file[key])) {
+        throw new CliError(
+          "bad_token_file",
+          `${path} names ${JSON.stringify(file[key])} as its ${key}, an address mgm will not send a token to (https only, or http on this computer), so it will not use the file. Delete it and run mgm login again.`,
+        );
+      }
+    }
+    // Supabase Auth's token endpoint is on the origin of the file's Supabase
+    // URL, as mgm login checked it (discovery.ts). Which Supabase an
+    // installation uses cannot be checked from the file without asking it,
+    // so the Supabase URL itself is held only to the address rules.
+    if (new URL(file.token_url).origin !== new URL(file.supabase_url).origin) {
+      throw new CliError(
+        "bad_token_file",
+        `${path} names a token endpoint (${file.token_url}) that is not on its Supabase URL's origin (${file.supabase_url}), so mgm will not send its token. Delete the file and run mgm login again.`,
+      );
+    }
+    // A file under installations/ belongs to the installation its folder is named for.
+    const folder = dirname(path);
+    if (
+      new URL(file.installation).origin !== file.installation ||
+      (dirname(folder) === join(this.base, "installations") && basename(folder) !== installationKey(file.installation))
+    ) {
+      throw new CliError(
+        "bad_token_file",
+        `${path} holds a sign-in to ${file.installation}, not to the installation its folder is named for, so mgm will not send its token. Delete the file and run mgm login again.`,
+      );
     }
     return file as TokenFile;
   }

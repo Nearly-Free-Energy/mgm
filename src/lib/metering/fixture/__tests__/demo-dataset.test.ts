@@ -73,9 +73,10 @@ describe("the synthetic billing demonstration dataset", () => {
     ]);
   });
 
-  it("the loader needs explicit confirmation, refuses live payments and writes no billing", () => {
+  it("the loader needs explicit confirmation, refuses live payments and ERPNext books, and writes no billing", () => {
     expect(SQL).toContain("<> 'load-synthetic-demo'");
     expect(SQL).toMatch(/NOT disabled AND NOT sandbox/);
+    expect(SQL).toMatch(/FROM public\.erpnext_connections\s+WHERE org_id = v_org AND \(customers_mode <> 'off' OR invoices_mode <> 'off'\)/);
     expect(SQL).not.toMatch(/INSERT INTO (public\.)?(billing_|tariff|rate_schedules|meter_readings)/);
   });
 });

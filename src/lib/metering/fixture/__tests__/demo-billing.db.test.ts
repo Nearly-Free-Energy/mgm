@@ -10,7 +10,7 @@
  * start or end reading, and no bill for 007 and 008, never zero.
  *
  * Each of those bills is marked synthetic (billing_line_items.synthetic,
- * 20261214120000, #506), the marker cannot be cleared, and the database
+ * 20261230120000, #506), the marker cannot be cleared, and the database
  * refuses a payment attempt for one through a real provider's merchant
  * account; a bill on no synthetic meter is not marked and still takes one.
  *

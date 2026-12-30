@@ -5,9 +5,9 @@ import type { MgmPluginName } from "@/lib/plugins/bundled";
  * and the 503 wording in `MgmGate.check` (./gate.ts), by code that refuses without calling
  * the gate: the composers (`composeBilling`, `composeMetering`,
  * `composeCommunityManagement`, `composeOperations`, `composeNotifying`,
- * `composeMonitoring`), the capabilities' re-checks before a write
- * (`requirePlugin` in billing/, metering/, operations/, notifying/ and
- * monitoring/capability.ts, `requireCommunityPlugin` in
+ * `composeMonitoring`, `composeErpnext`), the capabilities' re-checks before
+ * a write (`requirePlugin` in billing/, metering/, operations/, notifying/,
+ * monitoring/ and erpnext/capability.ts, `requireCommunityPlugin` in
  * community-management/operations/shared.ts) and
  * the Payments checkout (`requirePlugins` in payments/capability.ts). If the
  * copy or the policy changes, change each of them too; the refusals are
@@ -45,4 +45,12 @@ export const DISABLED_MESSAGES: Readonly<Partial<Record<MgmPluginName, string>>>
   // MONITORING_DISABLED_MESSAGE in src/lib/monitoring/errors.ts repeats it.
   monitoring:
     "Monitoring is turned off for this organization. An organization manager turns it on in Settings → Plugins; rules and incidents are preserved.",
+  // Off by default, like the tenant app, so it says who turns it on.
+  // ERPNEXT_DISABLED_MESSAGE in src/lib/erpnext/refusals.ts repeats it.
+  erpnext:
+    "The ERPNext plugin is turned off for this organization. An organization manager turns it on in Settings → Plugins; the connection and the record of what was posted are preserved.",
+  // Off by default, like the tenant app, so it says who turns it on.
+  // SITE_CHECKS_DISABLED_MESSAGE in src/lib/site-checks/refusals.ts repeats it.
+  "site-checks":
+    "Site checks is turned off for this organization. An organization manager turns it on in Settings → Plugins; checklists, runs and photos are preserved and stay readable.",
 };

@@ -58,6 +58,7 @@ import type {
   SiteSamples,
   SiteSources,
 } from "./types";
+import { SITE_NOW_METERS_MAX } from "./types";
 import type { MeteringProviderName } from "./registry";
 import { MeteringRegistry } from "./registry";
 import { resolveSiteZone } from "./site-zone";
@@ -207,23 +208,34 @@ export function pickSiteSources(
 
 /**
  * What a present read covers (MeteringProvider.readSiteNow): every gateway
- * of the microgrid with a source id, and the battery and grid meter that
- * pickSiteSources chooses for the daily operations view, so an alert and that
- * day's chart read the same devices. If pickSiteSources comes to choose
- * otherwise, or a site may hold a battery or grid meter it does not choose,
- * revisit this.
+ * of the microgrid with a source id, and the battery, grid meter and house
+ * meters that pickSiteSources chooses for the daily operations view, so an
+ * alert and that day's chart read the same devices (RFC #454 § 4.1). The
+ * house meters are those linked to a tenant on `houseMeterIds`' day, which
+ * the caller reads for the microgrid's own day of the read (the site
+ * reader, ./site-reader.ts): the readable consumption meters among them,
+ * by device id, the first SITE_NOW_METERS_MAX of them. Only device ids
+ * reach the read: the tenant links are read for which meters, never whose.
+ * If pickSiteSources comes to choose otherwise, or a site may hold a
+ * battery or grid meter it does not choose, revisit this.
  */
 export function pickSiteNowSources(
   devices: ManagedDevice[],
-  edges: readonly { id: string; openemsEdgeId: string }[]
+  edges: readonly { id: string; openemsEdgeId: string }[],
+  houseMeterIds: string[] = []
 ): SiteNowSources {
-  const { battery, gridMeter } = pickSiteSources(devices);
+  const { battery, gridMeter, houseMeters } = pickSiteSources(devices, houseMeterIds);
   return {
     gateways: edges
       .filter((edge) => edge.openemsEdgeId)
       .map((edge) => ({ edgeId: edge.id, edgeOpenemsId: edge.openemsEdgeId })),
     battery,
     gridMeter,
+    // By id, not pickSiteSources' name order, so renaming a meter never
+    // moves another past the cap.
+    meters: [...houseMeters]
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .slice(0, SITE_NOW_METERS_MAX),
   };
 }
 

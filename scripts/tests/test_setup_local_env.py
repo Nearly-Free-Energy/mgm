@@ -116,6 +116,8 @@ class SetupEnvLocalTests(unittest.TestCase):
         self.assertEqual(written["SUPABASE_SERVICE_ROLE_KEY"], '"fake-service-role-key"')
         self.assertEqual(written["MGM_APP_URL"], "http://localhost:3000")
         self.assertEqual(written["OPENEMS_B2B_URL"], "http://localhost:8075")
+        # The seed stores a localhost OpenEMS backend URL, accepted only with this.
+        self.assertEqual(written["MGM_OPENEMS_ALLOW_LOCALHOST"], "1")
 
     def test_local_mode_writes_the_mail_catcher_settings(self):
         for args in ([], ["--local"]):
@@ -154,6 +156,7 @@ class SetupEnvLocalTests(unittest.TestCase):
         self.assertEqual(written["MGM_PUBLIC_SUPABASE_URL"], "https://synthetic.supabase.co")
         for name in MAIL_NAMES:
             self.assertNotIn(name, written)
+        self.assertNotIn("MGM_OPENEMS_ALLOW_LOCALHOST", written)
         self.assertEqual(self.calls("supabase"), [])
         self.assertEqual(self.calls("docker"), [])
 

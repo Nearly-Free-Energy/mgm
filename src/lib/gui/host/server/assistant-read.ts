@@ -43,7 +43,8 @@ import "server-only";
  * passed on with its status and fixed copy, so an unavailable, disabled or
  * unsupported read is never shown as zero or healthy. A vendor view whose
  * plugin is off is refused without a load, as on a page; a db view loads
- * with the gate's notice.
+ * with the gate's notice in the person's own session, and is refused with
+ * the gate's answer for an agent client (dispatchView, #525).
  *
  * Every read is tied to the request's `org`, which is required: a view is
  * loaded only in that organization (dispatchView's `within`, checked before

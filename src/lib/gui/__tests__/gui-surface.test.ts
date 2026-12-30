@@ -91,6 +91,8 @@ const SCHEMA_MODULES: Partial<Record<MgmPluginName, string>> = {
   operations: "@/lib/operations/schemas",
   notifying: "@/lib/notifying/schemas",
   monitoring: "@/lib/monitoring/schemas",
+  erpnext: "@/lib/erpnext/schemas",
+  "site-checks": "@/lib/site-checks/schemas",
 };
 /** The helper routes parse bodies with. It arrives with the first schemas module; if it moves, change this. */
 const PARSE_BODY = { module: "@/lib/validation/parse-body", name: "parseJsonBody" };
@@ -110,6 +112,8 @@ const SURFACE_MODULES: Partial<Record<MgmPluginName, string>> = {
   operations: "@/lib/operations/surface",
   notifying: "@/lib/notifying/surface",
   monitoring: "@/lib/monitoring/surface",
+  erpnext: "@/lib/erpnext/surface",
+  "site-checks": "@/lib/site-checks/surface",
 };
 
 /** Words that make a declared name look like a secret, alone or with an "s". */
@@ -154,10 +158,17 @@ const LOADER_READS: Readonly<Record<string, readonly string[]>> = {
   // alone (NotifyingReaderContract); nothing it holds that writes (subscribe, unsubscribe, claimTestSend) is listed.
   NotifyingCapabilityContract: ["listOwnSubscriptions", "health", "sourceCounts"],
   // Monitoring's views and watchers (#473) read a microgrid's incidents and rules, the organization's open incidents,
-  // its checking health and its stored rules. setRule writes and is not listed. composeMonitoringReader hands out the
-  // incident reads, the checking health and the organization's rules alone (MonitoringReaderContract), so they run
-  // while the plugin is off.
-  MonitoringCapabilityContract: ["listIncidents", "getIncident", "listOpenIncidents", "listRules", "health", "listOrganizationRules"],
+  // its checking health and its stored rules, and the rules page what each detector has read and whether a battery
+  // device can be read (#474, its battery warnings). setRule writes and is not listed. composeMonitoringReader hands
+  // out the incident reads, the checking health and the organization's rules alone (MonitoringReaderContract), so
+  // they run while the plugin is off; coverage and hasBatterySource are the rules page's, through composeMonitoring.
+  MonitoringCapabilityContract: ["listIncidents", "getIncident", "listMeterIncidents", "listOpenIncidents", "listRules", "health", "listOrganizationRules", "coverage", "hasBatterySource"],
+  // ERPNext's pages (RFC #494 § 6.3) read stored rows (readSetup, listPostings, countPostings, getPosting) through
+  // composeErpnextReader, which asks no gate and hands out those four alone (ErpnextReaderContract), and the mapping
+  // page reads the books' lists (listBookOptions, which records nothing) through the gated composeErpnext. The members
+  // that write (saveConnection, testConnection, which records whether the connection is verified, saveMapping,
+  // saveSelection, retryPosting) are not listed.
+  ErpnextCapabilityContract: ["readSetup", "listPostings", "countPostings", "getPosting", "listBookOptions"],
   PaymentsCapabilityContract: ["getReadiness", "listAttention", "listHistory"],
   TenantAppCapabilityContract: ["getHome", "getUsageDay", "getUsageMonth"],
 };

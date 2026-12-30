@@ -213,7 +213,7 @@ export async function composeMonitoring(options: {
  * but it does NOT ask the plugin gate.
  *
  * What it hands out cannot write, by construction and not by a check: the
- * type has the reader's five read members and no other
+ * type has the reader's six read members and no other
  * (`MonitoringReaderContract`), and the object is built from those methods
  * alone. It loads no scope and no plugin, since it provides no service and
  * reads only through the caller's own client, whose policy decides what is
@@ -245,6 +245,7 @@ export async function composeMonitoringReader(options: {
   const monitoring: MonitoringReaderContract = {
     listIncidents: (microgridId, listOptions) => reader.listIncidents(microgridId, listOptions),
     getIncident: (incidentId) => reader.getIncident(incidentId),
+    listMeterIncidents: (summary) => reader.listMeterIncidents(summary),
     listOpenIncidents: (listOptions) => reader.listOpenIncidents(listOptions),
     health: () => reader.health(),
     listOrganizationRules: () => reader.listOrganizationRules(),

@@ -40,7 +40,7 @@ Each item is taken from the document it links to. Read that document before you 
 **Backups**
 
 - Export the database at least daily, and before every upgrade, from an environment you control. Do not export while a deploy runs. See [Scheduled exports](/runbooks/backup-and-restore#scheduled-exports).
-- Copy the Storage files separately: database exports hold only Storage metadata. MGM keeps uploaded invoice logos in the private `invoice-logos` bucket. See [Copy Storage files](/runbooks/backup-and-restore#copy-storage-files).
+- Copy the Storage files separately: database exports hold only Storage metadata. MGM keeps uploaded invoice logos in the private `invoice-logos` bucket, and site check photos in the private `site-check-photos` bucket. See [Copy Storage files](/runbooks/backup-and-restore#copy-storage-files).
 - Rehearse a restore in an isolated target before you need one, and keep a restored copy away from live payments. See [Restore types](/runbooks/backup-and-restore#restore-types) and [Keep restore targets away from live payments](/runbooks/backup-and-restore#keep-restore-targets-away-from-live-payments).
 - After each Supabase upgrade, and at each restore rehearsal, list the project's Auth tables and compare them with your last review. See [Run an export](/runbooks/backup-and-restore#run-an-export).
 

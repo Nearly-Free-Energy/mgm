@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { createDetectorRegistry } from "../registry";
-import { anyDetectorRuns, detectorRuns } from "../rules-on";
+import { anyDetectorRuns, detectorRuns, meterDetectorRuns } from "../rules-on";
 
 const registry = createDetectorRegistry();
 const detectors = registry.list();
@@ -28,6 +28,8 @@ describe("detectorRuns", () => {
   it("does not run one whose rule is off, one with no defaults and no rule, or one whose stored params its check refuses", () => {
     expect(detectorRuns(detector("grid-outage"), { detector: "grid-outage", enabled: false, params: GRID })).toBe(false);
     expect(detectorRuns(detector("battery-charge"), undefined)).toBe(false);
+    // A rule saved with only the reserve (no warn levels) runs too.
+    expect(detectorRuns(detector("battery-charge"), { detector: "battery-charge", enabled: true, params: { ...BATTERY, levelsPct: [] } })).toBe(true);
     expect(detectorRuns(detector("grid-outage"), { detector: "grid-outage", enabled: true, params: { ...GRID, restoreV: 40 } })).toBe(false);
   });
 });
@@ -47,5 +49,18 @@ describe("anyDetectorRuns", () => {
     expect(anyDetectorRuns([...off, { detector: "battery-charge", enabled: true, params: BATTERY }], detectors)).toBe(true);
     // A rule for a detector no longer installed runs nothing.
     expect(anyDetectorRuns([...off, { detector: "retired", enabled: true, params: {} }], detectors)).toBe(false);
+  });
+});
+
+describe("meterDetectorRuns", () => {
+  const METERS = { warnV: 207, criticalV: 196, restoreV: 216, confirmations: 3, quietMinutes: 30 };
+  it("is true only while meter-voltage, the one detector that judges meters, runs", () => {
+    expect(detectors.filter((d) => d.summarize).map((d) => d.name)).toEqual(["meter-voltage"]);
+    expect(meterDetectorRuns([], detectors)).toBe(false);
+    expect(meterDetectorRuns([{ detector: "meter-voltage", enabled: true, params: METERS }], detectors)).toBe(true);
+    expect(meterDetectorRuns([{ detector: "meter-voltage", enabled: false, params: METERS }], detectors)).toBe(false);
+    expect(meterDetectorRuns([{ detector: "meter-voltage", enabled: true, params: { ...METERS, restoreV: 200 } }], detectors)).toBe(false);
+    // Other detectors running do not read the meters.
+    expect(meterDetectorRuns([{ detector: "battery-charge", enabled: true, params: BATTERY }], detectors)).toBe(false);
   });
 });

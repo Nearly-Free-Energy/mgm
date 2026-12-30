@@ -1,0 +1,119 @@
+{
+  "name": "Machine site preparation checks",
+  "version": "1",
+  "lines": [
+    {
+      "ref": "1.01",
+      "section": "Installation",
+      "title": "Machine supply voltage",
+      "what": "Measure the three-phase supply at the machine's isolator, phase to phase.",
+      "look_for": "Each phase-to-phase reading within the machine maker's range.",
+      "reading": { "unit": "V", "min": 376, "max": 424 }
+    },
+    {
+      "ref": "1.02",
+      "section": "Installation",
+      "title": "Machine circuit breaker",
+      "what": "Read the rating of the breaker feeding the machine.",
+      "look_for": "A dedicated breaker of the rating the machine maker asks for.",
+      "reading": { "unit": "A" }
+    },
+    {
+      "ref": "1.03",
+      "section": "Installation",
+      "title": "Earth-leakage device",
+      "what": "Check the earth-leakage device protecting the machine circuit.",
+      "look_for": "A device of the type and trip current the machine maker asks for, labelled."
+    },
+    {
+      "ref": "1.04",
+      "section": "Installation",
+      "title": "Permanent earth",
+      "what": "Trace the protective earth from the machine back to the main earthing terminal.",
+      "look_for": "A continuous, permanent earth conductor, not through a plug."
+    },
+    {
+      "ref": "1.05",
+      "section": "Installation",
+      "title": "Lockable isolator near the machine",
+      "what": "Find the isolator for the machine.",
+      "look_for": "A lockable isolator within sight of the machine, labelled."
+    },
+    {
+      "ref": "1.06",
+      "section": "Installation",
+      "title": "Neutral-earth bond at the source",
+      "what": "Check where neutral and earth are bonded.",
+      "look_for": "One bond, at the source, and none downstream."
+    },
+    {
+      "ref": "1.07",
+      "section": "Installation",
+      "title": "Water lines away from power",
+      "what": "Walk the routes of water and power to the machine.",
+      "look_for": "No water line above or touching power cables or boards."
+    },
+    {
+      "ref": "2.01",
+      "section": "Tests",
+      "title": "Voltage with the machine running",
+      "what": "Measure the supply at the isolator with the machine at full load.",
+      "look_for": "Each phase-to-phase reading still within range.",
+      "reading": { "unit": "V", "min": 376, "max": 424 }
+    },
+    {
+      "ref": "2.02",
+      "section": "Tests",
+      "title": "Frequency",
+      "what": "Measure the supply frequency at the isolator.",
+      "look_for": "Within the range the machine maker asks for.",
+      "reading": { "unit": "Hz", "min": 49.5, "max": 50.5 }
+    },
+    {
+      "ref": "2.03",
+      "section": "Tests",
+      "title": "Neutral-earth voltage",
+      "what": "Measure between neutral and earth at the machine with the machine running.",
+      "look_for": "At most the value the machine maker allows.",
+      "reading": { "unit": "V", "max": 3 }
+    },
+    {
+      "ref": "2.04",
+      "section": "Tests",
+      "title": "Phase rotation",
+      "what": "Check the phase sequence at the isolator.",
+      "look_for": "The sequence the machine needs."
+    },
+    {
+      "ref": "2.05",
+      "section": "Tests",
+      "title": "Insulation resistance",
+      "what": "Test insulation resistance of the machine circuit, with the machine disconnected.",
+      "look_for": "At least the value the wiring standard sets for the circuit voltage.",
+      "reading": { "unit": "MΩ", "min": 1 }
+    },
+    {
+      "ref": "2.06",
+      "section": "Tests",
+      "title": "Earth loop impedance",
+      "what": "Measure the earth fault loop impedance at the machine.",
+      "look_for": "Low enough for the protective device to disconnect in time.",
+      "reading": { "unit": "Ω" }
+    },
+    {
+      "ref": "2.07",
+      "section": "Tests",
+      "title": "Earth-leakage trip",
+      "what": "Test the earth-leakage device with an instrument.",
+      "look_for": "It trips within its rated current and time.",
+      "reading": { "unit": "mA" }
+    },
+    {
+      "ref": "3.01",
+      "section": "Handover",
+      "title": "Access to the main switch",
+      "what": "Check the way to the main switch.",
+      "look_for": "Clear access, kept free of storage."
+    }
+  ]
+}

@@ -17,6 +17,11 @@ import {
   MONITORING_INCIDENT_ENTITY_KIND,
   MONITORING_PLUGIN,
   MONITORING_PLUGIN_NAME,
+  ERPNEXT_PLUGIN,
+  ERPNEXT_PLUGIN_NAME,
+  SITE_CHECKS_PLUGIN,
+  SITE_CHECKS_PLUGIN_NAME,
+  SITE_CHECKS_RUN_ENTITY_KIND,
   ORGANIZATION_DIRECTORY_PLUGIN_NAME,
   PAYMENTS_PLUGIN_NAME,
   PESAPAL_PLUGIN_NAME,
@@ -57,6 +62,8 @@ describe("MGM bundled plugins", () => {
       [ASSISTANT_PLUGIN_NAME]: [],
       [NOTIFYING_PLUGIN_NAME]: ["Notify Customers & Operators"],
       [MONITORING_PLUGIN_NAME]: ["Detect Grid Outages", "Monitor Equipment Health"],
+      [ERPNEXT_PLUGIN_NAME]: ["Manage Customer Accounts", "Issue Invoices"],
+      [SITE_CHECKS_PLUGIN_NAME]: ["Commission Devices"],
     });
   });
 
@@ -74,7 +81,7 @@ describe("MGM bundled plugins", () => {
     }
   });
 
-  it("defaults missing state rows to enabled, except the tenant app's, the operations plugin's, the assistant's, Notifying's and Monitoring's", () => {
+  it("defaults missing state rows to enabled, except the tenant app's, the operations plugin's, the assistant's, Notifying's, Monitoring's, ERPNext's and Site checks'", () => {
     const statuses = resolvePluginStatuses();
     expect(
       statuses.map((status) => [status.plugin.name, status.enabled, status.ready])
@@ -90,17 +97,87 @@ describe("MGM bundled plugins", () => {
       [ASSISTANT_PLUGIN_NAME, false, true],
       [NOTIFYING_PLUGIN_NAME, false, true],
       [MONITORING_PLUGIN_NAME, false, true],
+      [ERPNEXT_PLUGIN_NAME, false, true],
+      [SITE_CHECKS_PLUGIN_NAME, false, true],
     ]);
   });
 
-  it("lists the tenant app, the operations plugin, the assistant, Notifying and Monitoring as the plugins off by default", () => {
+  it("lists the tenant app, the operations plugin, the assistant, Notifying, Monitoring, ERPNext and Site checks as the plugins off by default", () => {
     expect(DEFAULT_OFF_PLUGIN_NAMES).toEqual([
       TENANT_APP_PLUGIN_NAME,
       OPERATIONS_PLUGIN_NAME,
       ASSISTANT_PLUGIN_NAME,
       NOTIFYING_PLUGIN_NAME,
       MONITORING_PLUGIN_NAME,
+      ERPNEXT_PLUGIN_NAME,
+      SITE_CHECKS_PLUGIN_NAME,
     ]);
+  });
+
+  it("registers Site checks as a non-core plugin on community management, off by default, with its tables, its routes' prefix and its three pages", () => {
+    expect(SITE_CHECKS_PLUGIN).toMatchObject({
+      alias: "checks",
+      core: false,
+      defaultEnabled: false,
+      displayName: "Site checks",
+      dependencies: [COMMUNITY_MANAGEMENT_PLUGIN_NAME],
+      routes: ["/api/checks"],
+      pages: [
+        { path: "/microgrids/[id]/checks", params: { id: "microgrid" } },
+        { path: "/microgrids/[id]/checks/[runId]", params: { id: "microgrid", runId: SITE_CHECKS_RUN_ENTITY_KIND } },
+        { path: "/microgrids/[id]/checks/[runId]/print", params: { id: "microgrid", runId: SITE_CHECKS_RUN_ENTITY_KIND } },
+      ],
+      tables: [
+        "check_lists",
+        "check_list_versions",
+        "check_lines",
+        "check_runs",
+        "check_results",
+        "check_result_changes",
+        "check_photos",
+      ],
+    });
+    // Community management cannot be turned off while Site checks is on; metering can.
+    const states = Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, { enabled: plugin.core || plugin.name === SITE_CHECKS_PLUGIN_NAME || plugin.name === COMMUNITY_MANAGEMENT_PLUGIN_NAME }]));
+    expect(validatePluginToggle({ pluginName: COMMUNITY_MANAGEMENT_PLUGIN_NAME, enabled: false, states })).toMatchObject({ ok: false });
+    expect(validatePluginToggle({ pluginName: SITE_CHECKS_PLUGIN_NAME, enabled: false, states })).toEqual({ ok: true });
+  });
+
+  it("registers ERPNext as a non-core plugin on billing, off by default, with its tables, its routes' prefix, its job's route and its three pages", () => {
+    expect(ERPNEXT_PLUGIN).toMatchObject({
+      alias: "erpnext",
+      core: false,
+      defaultEnabled: false,
+      displayName: "ERPNext",
+      dependencies: [BILLING_PLUGIN_NAME],
+      routes: ["/api/organizations/[id]/erpnext", "/api/workers/erpnext-sync"],
+      pages: [
+        { path: "/organizations/[id]/erpnext", params: { id: "organization" }, servedBy: "view" },
+        { path: "/organizations/[id]/erpnext/mapping", params: { id: "organization" }, servedBy: "view" },
+        { path: "/organizations/[id]/erpnext/postings", params: { id: "organization" }, servedBy: "view" },
+      ],
+      tables: [
+        "erpnext_connections",
+        "erpnext_connection_secrets",
+        "erpnext_postings",
+        "erpnext_mappings",
+        "erpnext_mapping_cost_centers",
+        "erpnext_mapping_tier_items",
+        "erpnext_mapping_history",
+        "erpnext_sync_state",
+      ],
+    });
+    // Billing cannot be turned off while ERPNext is on; Payments can.
+    const states = Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, { enabled: true }]));
+    expect(validatePluginToggle({ pluginName: BILLING_PLUGIN_NAME, enabled: false, states })).toMatchObject({ ok: false });
+    const onlyErpnextNeedsBilling = Object.fromEntries(
+      MGM_BUNDLED_PLUGINS.map((plugin) => [
+        plugin.name,
+        { enabled: plugin.core || plugin.name === ERPNEXT_PLUGIN_NAME || plugin.name === BILLING_PLUGIN_NAME || plugin.name === METERING_PLUGIN_NAME || plugin.name === COMMUNITY_MANAGEMENT_PLUGIN_NAME },
+      ]),
+    );
+    expect(validatePluginToggle({ pluginName: BILLING_PLUGIN_NAME, enabled: false, states: onlyErpnextNeedsBilling })).toMatchObject({ ok: false });
+    expect(validatePluginToggle({ pluginName: PAYMENTS_PLUGIN_NAME, enabled: false, states: { ...states, [PESAPAL_PLUGIN_NAME]: { enabled: false } } })).toEqual({ ok: true });
   });
 
   it("registers Monitoring as a non-core plugin on community management and metering, not Notifying, with its tables, its action and job routes and its pages", () => {
@@ -645,6 +722,8 @@ describe("plugin aliases", () => {
       [ASSISTANT_PLUGIN_NAME, "assistant"],
       [NOTIFYING_PLUGIN_NAME, "notifying"],
       [MONITORING_PLUGIN_NAME, "monitoring"],
+      [ERPNEXT_PLUGIN_NAME, "erpnext"],
+      [SITE_CHECKS_PLUGIN_NAME, "checks"],
     ]);
   });
 

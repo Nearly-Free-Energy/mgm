@@ -14,7 +14,7 @@ export type PaymentProviderKind = "pesapal";
  * collect for a bill built from synthetic readings (ADR-005, #506). None is
  * registered yet, and payment_merchant_accounts admits 'pesapal' only, so a
  * synthetic bill cannot be paid online at all today. The database holds the
- * same rule (trg_payment_attempt_synthetic_guard, 20261214120000); if this
+ * same rule (trg_payment_attempt_synthetic_guard, 20261230120000); if this
  * name changes, change it there in a new migration.
  */
 export const SYNTHETIC_PAYMENT_PROVIDER = "synthetic";

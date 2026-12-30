@@ -29,7 +29,8 @@ in your private operations records, not in this repository.
 | Scheduler secret, which the scheduled jobs send to MGM's worker routes (RFC #398 § 5) | Vault secret `mgm_scheduler_secret`; the application's `MGM_SCHEDULER_SECRET` | No | An offline copy, in addition to any password-manager entry ([setup](../setup.md#runtime-configuration)). Notifying's delivery job (migration `20261209130000`) reads it every minute; keep the copy from when you first set it |
 | Notifying's delivery job URL, which its scheduled job calls (RFC #454 § 5.2) | Vault secret `mgm_notifying_deliver_url`: the application's `https://…/api/workers/notifying-deliver` | No | In your records; it is the application's public URL and the route's path |
 | Monitoring's scheduled check's URL (RFC #454 § 5.1) | Vault secret `mgm_monitoring_evaluate_url`, the deployment's `/api/workers/monitoring-evaluate` | No | In your records with the deployment's other addresses ([setup](../setup.md#heartbeats-for-monitoring-and-notifying)) |
-| Uploaded files (invoice logos) | Supabase Storage | Metadata only | An encrypted file copy ([Copy Storage files](#copy-storage-files)) |
+| The ERPNext job's URL (RFC #494 § 4.4) | Vault secret `mgm_erpnext_sync_url`, the deployment's `/api/workers/erpnext-sync` | No | In your records with the deployment's other addresses ([setup](../setup.md#the-erpnext-job)) |
+| Uploaded files (invoice logos, site check photos) | Supabase Storage | Metadata only | An encrypted file copy ([Copy Storage files](#copy-storage-files)) |
 | Auth settings: site URL, redirect URLs, SMTP, email templates, providers, including any custom OAuth provider | Supabase project settings, and Auth's `custom_oauth_providers` table | No | A private record, with the SMTP password and provider client secrets kept as secrets |
 | Extensions MGM needs: Vault, pg_cron, pg_net | Supabase project | Do not rely on it | Enable them in the target before restoring |
 | Application configuration | Your hosting environment | No | A private record, with secrets kept offline |
@@ -301,8 +302,8 @@ on an encrypted disk for an immediate restore, never on a schedule.
 |---|---|
 | 0 | Export written |
 | 2 | Usage error, including naming neither or both of `--age-recipients` and `--plaintext` |
-| 3 | Missing or unusable input: the environment variable, output directory, staging directory, recipients file or a required program, or `pg_dump` and `pg_dumpall` of another major version than each other or than the server. Nothing was exported: for the server's version, only the first read of the migration history ran, into the staging directory, which is removed. |
-| 4 | `pg_dump` or `pg_dumpall` failed or wrote nothing; its error is shown, with the connection string and password removed. Or the migration history changed while the export ran: a deploy ran, and the export must be run again after it. |
+| 3 | Missing or unusable input: the environment variable, output directory, staging directory, recipients file or a required program, or `pg_dump` and `pg_dumpall` of another major version than each other or newer than the server. Nothing was exported: for the server's version, only the first read of the migration history ran, into the staging directory, which is removed. |
+| 4 | `pg_dump` or `pg_dumpall` failed or wrote nothing; its error is shown, with the connection string and password removed. A `pg_dump` older than the server refuses it this way, in the first read of the migration history. Or the migration history changed while the export ran: a deploy ran, and the export must be run again after it. |
 | 5 | Computing a size or SHA-256, packaging, encryption or moving the export into place failed |
 
 The script checks everything it can before the first dump, including that
@@ -371,9 +372,11 @@ yours has since taken, until a run finds that ID no longer running. So:
 
 Database backups and exports hold only Storage metadata, so copy the files
 separately. MGM keeps uploaded invoice logos in the private `invoice-logos`
-bucket. They change rarely: a copy after each logo change, or weekly, is
-usually enough, and the copy can run on a different host and schedule from the
-database export.
+bucket, and site check photos in the private `site-check-photos` bucket.
+Logos change rarely: a copy after each logo change, or weekly, is usually
+enough. Photos arrive whenever an organization with Site checks on records a
+run, so copy that bucket on the same schedule as the database export. The copy
+can run on a different host from the export.
 
 Supabase documents two ways to read a bucket:
 
@@ -401,9 +404,11 @@ endpoint, for example:
 # disk; the plaintext copy is removed after encryption.
 set -euo pipefail
 copy="storage-copy-$(date -u +%Y%m%dT%H%M%SZ)"
-aws s3 sync s3://invoice-logos "$copy/invoice-logos" \
-  --endpoint-url "https://<project-ref>.storage.supabase.co/storage/v1/s3" \
-  --region "<project-region>"
+for bucket in invoice-logos site-check-photos; do
+  aws s3 sync "s3://$bucket" "$copy/$bucket" \
+    --endpoint-url "https://<project-ref>.storage.supabase.co/storage/v1/s3" \
+    --region "<project-region>"
+done
 tar -czf - "$copy" | age -R /etc/mgm/export-recipients.txt -o "$copy.tar.gz.age"
 rm -rf "$copy"
 ```
@@ -534,8 +539,8 @@ export holds no Vault secrets for the key to unlock.
      MGM's migrations put on `auth` and `storage` tables, which the export
      cannot carry, and grants `mgm_agent` to `authenticator`, which
      `roles.sql` leaves out (skipped when the export has no such role).
-     Without it, new users get no profile, the `invoice-logos` bucket has
-     no access policies, and the database API refuses every assistant
+     Without it, new users get no profile, the `invoice-logos` and
+     `site-check-photos` buckets have no access policies, and the database API refuses every assistant
      token.
    - The final `--command` disables merchant accounts. Include it on every
      target, a production replacement too: the target then never commits
@@ -545,6 +550,14 @@ export holds no Vault secrets for the key to unlock.
      record, because a cutover re-enables exactly those. The payment
      reconciliation job needs no command: the export carries no pg_cron
      jobs, so the target has none until the cutover schedules it.
+   - The last `--command` marks every ERPNext connection untested (RFC #494
+     § 14 amendment 7). The connection's secret is restored with the data,
+     so a restored copy could otherwise record customers and invoices in an
+     organization's live books once its scheduler runs: the ERPNext job
+     takes no organization whose connection is untested. It prints the
+     organizations; on a production replacement, a manager of each tests
+     the connection again after the cutover (Settings, ERPNext), which is
+     what lets the job run for it again.
 
    ```bash
    PGSERVICE=mgm-restore-target psql --single-transaction --variable ON_ERROR_STOP=1 \
@@ -555,7 +568,8 @@ export holds no Vault secrets for the key to unlock.
      --command 'SET session_replication_role = replica' \
      --file data.sql \
      --file "$MGM_CHECKOUT/supabase/scripts/restore-managed-schema-objects.sql" \
-     --command 'UPDATE public.payment_merchant_accounts SET disabled = true WHERE NOT disabled RETURNING id'
+     --command 'UPDATE public.payment_merchant_accounts SET disabled = true WHERE NOT disabled RETURNING id' \
+     --command 'UPDATE public.erpnext_connections SET verified_at = NULL, verified_version = NULL WHERE verified_version IS NOT NULL RETURNING org_id'
    ```
 
 5. **Restore the migration history**, so later upgrades apply only the
@@ -621,7 +635,8 @@ export holds no Vault secrets for the key to unlock.
    ```sql
    SELECT name FROM vault.secrets
    WHERE name IN ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
-                  'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url');
+                  'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url',
+                  'mgm_erpnext_sync_url');
    ```
 
    The export carries no Vault entries, so this lists none unless someone
@@ -631,7 +646,8 @@ export holds no Vault secrets for the key to unlock.
    ```sql
    DELETE FROM vault.secrets WHERE name IN
      ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
-      'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url');
+      'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url',
+      'mgm_erpnext_sync_url');
    ```
 
    Then create the key from its offline copy, as in step 2 of dek.md's
@@ -651,8 +667,8 @@ export holds no Vault secrets for the key to unlock.
    payments:
 
    - Leave `payments_worker_url`, `payments_worker_secret`,
-     `mgm_scheduler_secret`, `mgm_notifying_deliver_url` and
-     `mgm_monitoring_evaluate_url` unset. A
+     `mgm_scheduler_secret`, `mgm_notifying_deliver_url`,
+     `mgm_monitoring_evaluate_url` and `mgm_erpnext_sync_url` unset. A
      production replacement creates them at the cutover, once it is
      verified, so no scheduled job of the target reaches an application
      before then.
@@ -668,7 +684,8 @@ export holds no Vault secrets for the key to unlock.
    trusted machine. The data restore already created the bucket definitions
    and object metadata, so copy the objects only. Keep each object's bucket
    and path, and overwrite objects that already exist. With the AWS CLI, for
-   example, `aws s3 sync <copy>/invoice-logos s3://invoice-logos` with the
+   example, `aws s3 sync <copy>/invoice-logos s3://invoice-logos` and
+   `aws s3 sync <copy>/site-check-photos s3://site-check-photos` with the
    target's endpoint and S3 access keys.
 
 9. **Apply Auth settings** from your record, with the target's own site URL
@@ -708,12 +725,15 @@ restore to a new project also starts the reconciliation job straight away
 with the source's worker settings, which is why it is kept for production
 replacements. Until a target deliberately takes over production:
 
-- **Leave the reconciliation job, Notifying's delivery job and Monitoring's
-  scheduled check unscheduled.** A logical restore has none of them, because
-  the export carries no pg_cron jobs. Check that `SELECT jobname, active FROM
-  cron.job;` lists none of `mgm-payments-reconcile`, `mgm-notifying-deliver`
-  and `mgm-monitoring-evaluate`: the delivery job would email the people
-  subscribed to notices in the restored data.
+- **Leave the reconciliation job, Notifying's delivery job, Monitoring's
+  scheduled check and the ERPNext job unscheduled.** A logical restore has
+  none of them, because the export carries no pg_cron jobs. Check that
+  `SELECT jobname, active FROM cron.job;` lists none of
+  `mgm-payments-reconcile`, `mgm-notifying-deliver`,
+  `mgm-monitoring-evaluate` and `mgm-erpnext-sync`: the delivery job would
+  email the people subscribed to notices in the restored data, and the
+  ERPNext job would write into organizations' live books (the restore
+  marks their connections untested as well, step 4).
 - **Disable merchant accounts** so the target cannot start checkouts with live
   credentials. The logical restore does this inside the restore transaction
   and prints the IDs; keep them.
@@ -750,8 +770,10 @@ before workers and payment callbacks start:
    `https://…/api/workers/notifying-deliver`, with the last statement there,
    and `mgm_monitoring_evaluate_url` to its
    `/api/workers/monitoring-evaluate` with the statement in
-   [setup](../setup.md#heartbeats-for-monitoring-and-notifying). This
-   completes the Vault recovery that step 7 of the logical restore began.
+   [setup](../setup.md#heartbeats-for-monitoring-and-notifying), and
+   `mgm_erpnext_sync_url` to its `/api/workers/erpnext-sync` with the
+   statement in [setup](../setup.md#the-erpnext-job). This completes the
+   Vault recovery that step 7 of the logical restore began.
 2. Schedule the reconciliation job and Notifying's delivery job, with the
    statements from the release's migrations:
 
@@ -774,8 +796,20 @@ before workers and payment callbacks start:
    SELECT cron.schedule('mgm-monitoring-evaluate', '*/2 * * * *', 'SELECT public.fn_monitoring_evaluate_tick()');
    ```
 
-   Its worker row, `monitoring-evaluate`, comes with the data, as the
-   delivery job's does. If either was paused when the export was taken and
+   Schedule the ERPNext job the same way, with the statement from its
+   migration (`20261215100000`):
+
+   ```sql
+   SELECT cron.schedule('mgm-erpnext-sync', '*/15 * * * *', 'SELECT public.fn_erpnext_sync_tick()');
+   ```
+
+   It records nothing for an organization until a manager of it tests its
+   ERPNext connection again (the restore marked every connection untested,
+   step 4): have each organization with ERPNext on do so once the target
+   is verified.
+
+   Its worker row, `monitoring-evaluate`, and the ERPNext job's,
+   `erpnext-sync`, come with the data, as the delivery job's does. If either was paused when the export was taken and
    the pause has not lapsed, resume it from the Workers page (`/workers`, as
    a super admin); a lapsed pause ends at its first run by itself. Within a
    few minutes the Workers page shows a recent run of each.
@@ -1021,12 +1055,13 @@ after it was created is first ended as `expired`. Old exports and
 rehearsals bring such rows back, and the routine thing that removes them is
 the retention pass that every later create of an operation runs, in the
 creating person's session. A pass ends at most 50 expired operations and
-deletes at most 50 eligible ones (and no more than 200 rows), so a large
-backlog takes several creations to clear, in a rehearsal target as in a
-production one. The documents give no way to remove restored rows sooner, so
-do not improvise one with SQL; whether to add one is open, for the code
-owners. How long old export files, which keep every row they held,
-stay on disk is the operator's decision, outside this runbook.
+deletes at most 50 eligible ones (and no more than 200 rows of operations and
+evidence, to which the cascade adds at most one assisted-run record each, 250
+rows in all), so a large backlog takes several creations to clear, in a
+rehearsal target as in a production one. The documents give no way to remove
+restored rows sooner, so do not improvise one with SQL; whether to add one is
+open, for the code owners. How long old export files, which keep every row
+they held, stay on disk is the operator's decision, outside this runbook.
 
 **Deletion.** Deleting a microgrid deletes its operations, their evidence and
 their assisted-run records (`ON DELETE CASCADE`, which runs as the tables'
@@ -1050,8 +1085,12 @@ a later release gives `mgm_agent` a read on them, which the design plans as
 changes with it: its column statement then lists that role's rows.
 
 **Check after a restore.** Run these read-only statements in the target, after
-the row-count comparison and before anyone creates an operation there: a
-create runs the retention pass and changes what checks 3 and 5 show. Each says what it should return.
+the row-count comparison and before anyone creates an operation or starts an
+assisted run there. A create adds an operation and runs the retention pass,
+which changes what checks 1, 3, 5 and 7 show (the runs of the operations it
+deletes go with them), and starting a run ends the organization's stale
+`running` runs as `expired`, which changes what check 7 shows. Each says what
+it should return.
 
 1. Rows by state, and evidence rows. The row counts must equal the export's,
    which the [row-count comparison](#verification-checklist) already checks;
@@ -1174,9 +1213,10 @@ create runs the retention pass and changes what checks 3 and 5 show. Each says w
 7. Assisted runs (a source at `20261130120000` or later). The first statement
    returns no row: a run without its operation (the load skips the foreign
    keys), a run whose microgrid or organization differs from its operation's,
-   or a finished run with a trace over 16 KiB. The second counts runs by
-   status for the record; `running` rows older than ten minutes are runs that
-   were open at the export and read as expired (see "Assisted-run records").
+   or a run whose trace is over 16 KiB (only a finished run holds a trace).
+   The second counts runs by status for the record; `running` rows older than
+   ten minutes are runs that were open at the export and read as expired (see
+   "Assisted-run records").
 
    ```sql
    SELECT 'run without its operation' AS problem, r.id FROM public.operation_agent_runs r
@@ -1191,9 +1231,10 @@ create runs the retention pass and changes what checks 3 and 5 show. Each says w
    FROM public.operation_agent_runs GROUP BY status ORDER BY status;
    ```
 
-   The budget figure and the 128 KiB and 16 KiB bounds are the migrations'
-   (`20261126200000`, `20261126210000`); if a later migration changes one,
-   change this section with it.
+   The budget figure, the 128 KiB evidence bound and the 16 KiB result bound
+   are the migrations' (`20261126200000`, `20261126210000`), and the 16 KiB
+   trace bound is `20261130120000`'s (the trace is not counted in the budget);
+   if a later migration changes one, change this section with it.
 
 On a plan whose database-size quota is counted across the whole organization,
 a restore rehearsal in that organization adds the whole restored database,
@@ -1276,11 +1317,13 @@ starts only when every other item has passed.
   `history_data.sql` stops before it); the restore script then skips the
   grant.
 
-- [ ] **Payments inactive.** `cron.job` lists neither
-  `mgm-payments-reconcile`, `mgm-notifying-deliver` nor `mgm-monitoring-evaluate`,
-  every merchant account is disabled, and the target's Vault holds no worker
-  URL or secret, no `mgm_scheduler_secret`, no `mgm_notifying_deliver_url` and
-  no `mgm_monitoring_evaluate_url`. On a
+- [ ] **Payments inactive.** `cron.job` lists none of
+  `mgm-payments-reconcile`, `mgm-notifying-deliver`, `mgm-monitoring-evaluate`
+  and `mgm-erpnext-sync`, every merchant account is disabled, no ERPNext
+  connection is tested (`SELECT count(*) FROM erpnext_connections WHERE
+  verified_version IS NOT NULL` is 0), and the target's Vault holds no worker
+  URL or secret, no `mgm_scheduler_secret`, no `mgm_notifying_deliver_url`,
+  no `mgm_monitoring_evaluate_url` and no `mgm_erpnext_sync_url`. On a
   production replacement this holds until the cutover.
 - [ ] **Dummy credential decrypts.** Keep a canary: a dummy credential with a
   known value, stored on a test microgrid, whose SHA-256 you recorded when
@@ -1308,6 +1351,7 @@ starts only when every other item has passed.
     PERFORM fn_ems_decrypt_secret(payment_provider_secret_encrypted) FROM communities;
     PERFORM fn_ems_decrypt_secret((configuration->>'secret_encrypted')::bytea) FROM payment_merchant_versions;
     PERFORM fn_ems_decrypt_secret(password_encrypted) FROM organization_email_senders;
+    PERFORM fn_ems_decrypt_secret(secret_encrypted) FROM erpnext_connection_secrets;
     RAISE NOTICE 'every stored credential decrypts';
   END $$;
   ```
@@ -1318,10 +1362,11 @@ starts only when every other item has passed.
   every bill the source first rendered after the export has the number the
   source gave it
   ([Invoice numbers issued after the export](#invoice-numbers-issued-after-the-export)).
-- [ ] **Investigation records.** The six checks of
-  [Investigation records](#investigation-records) returned what that section
-  says, on an export that has the operations tables, and the operations that
-  came back `running` are listed in the record.
+- [ ] **Investigation records.** The seven checks of
+  [Investigation records](#investigation-records) (six on an export from
+  before `20261130120000`, which has no `operation_agent_runs`) returned what
+  that section says, on an export that has the operations tables, and the
+  operations that came back `running` are listed in the record.
 - [ ] **Files.** `SELECT bucket_id, count(*) FROM storage.objects GROUP BY 1;`
   matches the number of objects copied per bucket. A known invoice logo
   loads in the application and appears on an invoice PDF.
@@ -1390,7 +1435,7 @@ Row-count mismatches and their explanation:
 Billing periods compared (identifiers in private records), what was compared, payments that postdate the export, result:
 Production replacement: billing periods closed in the source after the data dump started and open in the target (identifiers in private records); for each, who closed it in the application and when, or why it stays open:
 Production replacement: invoice counters before and after, per community and year; where the highest numbers came from; bills given the number the source gave them after the export (identifiers in private records); who reviewed the SQL; any gap left; bills that will be numbered again:
-Investigation records: counts by state, counted bytes, retention backlog (to_expire, to_delete), operations that came back running (identifiers in private records) and who continued or cancelled them:
+Investigation records: checks run (1 to 7, or 1 to 6 for a source before 20261130120000); counts by state and evidence rows (check 1); counted bytes (check 3); retention backlog, to_expire and to_delete, and any microgrid at ten running operations (check 5); assisted runs by status and how many were stale (check 7); any row returned by checks 2 or 4, or by check 7's first statement, and any privilege check 6 did not expect; operations that came back running (identifiers in private records) and who continued or cancelled them:
 Deviations from this runbook, and the runbook changes they need:
 Target and decrypted files deleted on:
 ```

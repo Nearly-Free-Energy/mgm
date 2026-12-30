@@ -192,6 +192,7 @@ describe("Monitoring's capability", () => {
     // the function's checks if one were ever granted back.
     expect(text).not.toMatch(/\.(insert|update|upsert|delete)\(/);
     expect([...text.matchAll(/\.rpc\(\s*"([a-z_]+)"/g)].map((match) => match[1]).sort()).toEqual([
+      "fn_monitoring_coverage",
       "fn_monitoring_health",
       "fn_monitoring_set_rule",
     ]);
