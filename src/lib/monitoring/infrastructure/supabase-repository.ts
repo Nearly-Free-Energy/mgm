@@ -3,7 +3,9 @@
  * one place in the Monitoring capability that touches a Supabase client or
  * plugin state. It is handed the caller's own client by the composers;
  * nothing here builds a service-role client, and it writes only through
- * fn_monitoring_set_rule (`__tests__/boundary.test.ts`).
+ * fn_monitoring_set_rule (`__tests__/boundary.test.ts`). Its reads of edges
+ * and devices (hasBatterySource) are made under those tables' staff
+ * policies, as a person reading the microgrid's setup sees them.
  */
 import "server-only";
 
@@ -32,6 +34,14 @@ function outcome<T>(answer: {
   }
   return { data: answer.data, error: null };
 }
+
+/**
+ * A meter's own meter voltage incident is shown only on its summary's page
+ * (MON 7, #474): the incidents list and the open-incidents watcher leave it
+ * out, so one sag across 200 meters is one row and one signal, and their
+ * limit is not spent on meters. The summary, about the site, stays.
+ */
+const NOT_A_METER = "detector.neq.meter-voltage,subject_device_id.is.null";
 
 const RULE_COLUMNS = "id, microgrid_id, detector, enabled, params, created_at, updated_at, updated_by";
 const INCIDENT_COLUMNS =
@@ -89,7 +99,7 @@ export function createSupabaseMonitoringRepository(supabase: SupabaseClient): Mo
     },
 
     async listIncidents(microgridId, options) {
-      let query = supabase.from("monitoring_incidents").select(INCIDENT_COLUMNS).eq("microgrid_id", microgridId);
+      let query = supabase.from("monitoring_incidents").select(INCIDENT_COLUMNS).eq("microgrid_id", microgridId).or(NOT_A_METER);
       if (options.openOnly) query = query.is("resolved_at", null);
       const answer = await query
         // Open incidents first (no resolved_at), then the newest.
@@ -106,6 +116,7 @@ export function createSupabaseMonitoringRepository(supabase: SupabaseClient): Mo
         .select(INCIDENT_COLUMNS)
         .eq("org_id", organizationId)
         .is("resolved_at", null)
+        .or(NOT_A_METER)
         // 'critical' sorts before 'warn', the two severities an incident
         // holds (monitoring_incidents' severity CHECK); if a third is added,
         // revisit. The reader orders again by rank, so this only decides
@@ -128,6 +139,28 @@ export function createSupabaseMonitoringRepository(supabase: SupabaseClient): Mo
       return { data: answer.data ?? null, error: null };
     },
 
+    async listMeterIncidents(microgridId, span, limit) {
+      let query = supabase
+        .from("monitoring_incidents")
+        .select(INCIDENT_COLUMNS)
+        .eq("microgrid_id", microgridId)
+        .eq("detector", "meter-voltage")
+        .not("subject_device_id", "is", null)
+        .or(`resolved_at.is.null,resolved_at.gte.${new Date(span.openedAt).toISOString()}`);
+      if (span.resolvedAt !== null) query = query.lte("opened_at", new Date(span.resolvedAt).toISOString());
+      // Open ones first (newest opened first), then the resolved ones, most
+      // recently resolved first, so the limit drops the earliest resolved
+      // ones of a long summary, never a meter still low.
+      return outcome(
+        await query
+          .order("resolved_at", { ascending: false, nullsFirst: true })
+          .order("opened_at", { ascending: false })
+          .order("id", { ascending: false })
+          .limit(limit)
+          .returns<MonitoringIncident[]>()
+      );
+    },
+
     async setRule(input) {
       return outcome<MonitoringRule>(
         await supabase.rpc("fn_monitoring_set_rule", {
@@ -141,6 +174,35 @@ export function createSupabaseMonitoringRepository(supabase: SupabaseClient): Mo
 
     async health(organizationId) {
       return outcome(await supabase.rpc("fn_monitoring_health", { _org_id: organizationId }));
+    },
+
+    async coverage(microgridId) {
+      return outcome(await supabase.rpc("fn_monitoring_coverage", { _microgrid_id: microgridId }));
+    },
+
+    // A battery device the scheduled check reads: of type battery, with a
+    // component id, on a gateway of the microgrid with its source id, the
+    // devices Metering's pickSiteSources (and so pickSiteNowSources and
+    // readSiteNow) counts as readable (isReadable in
+    // src/lib/metering/capability.ts). If that choice changes (another
+    // type, the storable-ids filter), change this with it.
+    async hasBatterySource(microgridId) {
+      const { data: edges, error: edgesError } = await supabase
+        .from("edges")
+        .select("id, openems_edge_id")
+        .eq("microgrid_id", microgridId);
+      if (edgesError) throw new Error("Monitoring could not read the microgrid's gateways");
+      const readable = ((edges ?? []) as { id: string; openems_edge_id: string | null }[])
+        .filter((edge) => edge.openems_edge_id)
+        .map((edge) => edge.id);
+      if (!readable.length) return false;
+      const { data: devices, error: devicesError } = await supabase
+        .from("devices")
+        .select("id, openems_component_id")
+        .in("edge_id", readable)
+        .eq("device_type", "battery");
+      if (devicesError) throw new Error("Monitoring could not read the microgrid's devices");
+      return ((devices ?? []) as { openems_component_id: string | null }[]).some((device) => Boolean(device.openems_component_id));
     },
   };
 }

@@ -19,6 +19,7 @@ function observe(reading: MonitoringReading, subject: Subject): Observation {
   if (subject.kind === "site") {
     return reading.site === null ? { depth: 1, recovered: false } : { depth: 0, recovered: true };
   }
+  if (subject.kind !== "gateway") return null;
   const gateway = reading.site?.gateways.find((entry) => entry.edgeId === subject.edgeId);
   if (!gateway || !isFresh(gateway.at, reading)) return null;
   return gateway.state === "offline" ? { depth: 1, recovered: false } : { depth: 0, recovered: true };
@@ -31,7 +32,7 @@ export const gatewayOffline: Detector<GatewayOfflineParams> = {
     const { values, problems } = readFields(raw, COMMON_FIELDS);
     return problems.length ? { ok: false, problems } : { ok: true, params: values };
   },
-  subjects(gatewayEdgeIds) {
+  subjects({ gatewayEdgeIds }) {
     return [{ kind: "site" }, ...gatewayEdgeIds.map((edgeId) => ({ kind: "gateway" as const, edgeId }))];
   },
   evaluate({ reading, subject, state, params }) {

@@ -43,8 +43,8 @@ const applied = (over: Partial<ApplyAnswer> = {}): ApplyAnswer => ({
 
 const read = (site = true): SiteNowRead =>
   site
-    ? { status: "read", gatewayEdgeIds: [], site: { readAt: T, gateways: [], grid: {}, battery: {} } }
-    : { status: "unreadable", gatewayEdgeIds: [] };
+    ? { status: "read", gatewayEdgeIds: [], meterDeviceIds: [], site: { readAt: T, gateways: [], grid: {}, battery: {}, meters: [] } }
+    : { status: "unreadable", gatewayEdgeIds: [], meterDeviceIds: [] };
 
 function harness(o: {
   due?: DueMicrogrid[];
@@ -56,10 +56,12 @@ function harness(o: {
   retain?: () => Promise<{ deleted: number; oldestEligibleSeconds: number | null }>;
 }) {
   const calls: string[] = [];
+  const readOptions: Record<string, unknown> = {};
   const work = (org: string): OrganizationWork => ({
     siteReader: {
-      readSiteNow: vi.fn(async (id: string) => {
+      readSiteNow: vi.fn(async (id: string, options?: unknown) => {
         calls.push(`read ${id}`);
+        readOptions[id] = options;
         const answer = o.reads?.[id] ?? read();
         if (answer instanceof Error) throw answer;
         return answer;
@@ -106,10 +108,31 @@ function harness(o: {
     now: o.clock ?? (() => T),
     newIncidentId: () => "99999999-9999-4999-8999-999999999999",
   };
-  return { deps, calls };
+  return { deps, calls, readOptions };
 }
 
 describe("runMonitoringEvaluate", () => {
+  it("asks for the tenants' meters only on a microgrid where meter-voltage runs", async () => {
+    const levels = { warnV: 207, criticalV: 196, restoreV: 216, confirmations: 3, quietMinutes: 30 };
+    const { deps, readOptions } = harness({
+      due: [
+        // No rule: meter-voltage has no defaults, so it does not run; gateway-offline does.
+        due(1),
+        due(2, ORG_A, { rules: [{ detector: "meter-voltage", enabled: true, params: levels }] }),
+        due(3, ORG_A, { rules: [{ detector: "meter-voltage", enabled: false, params: levels }] }),
+        // Stored levels its own check refuses turn it off too.
+        due(4, ORG_A, { rules: [{ detector: "meter-voltage", enabled: true, params: { ...levels, criticalV: 210 } }] }),
+      ],
+    });
+    await runMonitoringEvaluate(deps);
+    expect(Object.fromEntries(Object.entries(readOptions).map(([id, options]) => [id, (options as { meters?: boolean }).meters]))).toEqual({
+      [mg(1)]: false,
+      [mg(2)]: true,
+      [mg(3)]: false,
+      [mg(4)]: false,
+    });
+  });
+
   it("runs retention first, even when nothing is due, and succeeds", async () => {
     const { deps, calls } = harness({ retain: async () => ({ deleted: 3, oldestEligibleSeconds: 120 }) });
     const result = await runMonitoringEvaluate(deps);
@@ -297,6 +320,44 @@ describe("runMonitoringEvaluate", () => {
     expect(calls.some((c) => c.startsWith("apply"))).toBe(false);
     expect(calls).toContain(`mark ${mg(1)} (a)`);
     expect(result).toMatchObject({ outcome: "failed", errorCode: "microgrid_failed", counts: { microgrids_failed: 1 } });
+  });
+
+  it("hands the covered meters to the plan, and applies a meter's transition, which has no notice to parse (#474)", async () => {
+    const METER = "77777777-7777-4777-8777-777777777777";
+    const meters: Detector<unknown> = {
+      name: "meters-test",
+      defaults: {},
+      checkParams: (raw) => ({ ok: true, params: raw }),
+      subjects: ({ meterDeviceIds }) => meterDeviceIds.map((deviceId) => ({ kind: "meter" as const, deviceId })),
+      evaluate: ({ reading }) => ({
+        state: { open: { depth: 1, severity: "warn", openedAt: reading.at, since: reading.at }, run: null, lastAt: reading.at, lastUsableAt: reading.at, resolvedAt: null },
+        transition: { kind: "opened", severity: "warn", at: reading.at, since: reading.at, facts: { readings: 2 } },
+      }),
+    };
+    const { deps, calls } = harness({
+      due: [due(1)],
+      reads: { [mg(1)]: { status: "read", gatewayEdgeIds: [], meterDeviceIds: [METER], site: { readAt: T, gateways: [], grid: {}, battery: {}, meters: [] } } },
+    });
+    deps.detectors = [meters];
+    const applies: unknown[] = [];
+    const original = deps.withOrganization;
+    deps.withOrganization = (org, ids, run) =>
+      original(org, ids, (services) =>
+        run({
+          ...services,
+          worker: {
+            ...services.worker,
+            apply: vi.fn(async (input) => {
+              applies.push(input.evaluations);
+              return services.worker.apply(input);
+            }),
+          },
+        })
+      );
+    const result = await runMonitoringEvaluate(deps);
+    expect(calls).toContain(`apply ${mg(1)} 1`);
+    expect(applies).toEqual([[expect.objectContaining({ subjectDeviceId: METER, transition: expect.objectContaining({ kind: "opened", noticeFacts: null }) })]]);
+    expect(result.outcome).toBe("succeeded");
   });
 
   it("fails the run when retention fails, and still evaluates; when the due read fails it stops there", async () => {

@@ -74,8 +74,9 @@ export const FixtureMeteringPlugin = {
             energySeries: (request) => generateDeviceEnergySeries(request, { nowMs: request.nowMs ?? Date.now() }),
             // Billing readings exist only for the demonstration meters that
             // supabase/scripts/load-synthetic-demo.sql loads (ADR-005); any
-            // other device is refused, never billed at zero.
-            readings: (request) => generateDemoReadings(request),
+            // other device is refused, never billed at zero. A period that
+            // has not ended has no usage yet.
+            readings: (request) => generateDemoReadings(request, { nowMs: Date.now() }),
           }),
         { supports: syntheticSupports }
       )

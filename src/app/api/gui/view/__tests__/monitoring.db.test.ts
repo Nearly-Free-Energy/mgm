@@ -54,7 +54,13 @@ vi.mock("@/lib/supabase/server", () => ({
 import { PUT as setRuleRoute } from "@/app/api/microgrids/[id]/monitoring/rules/route";
 import { MONITORING_DISABLED_MESSAGE } from "@/lib/monitoring/errors";
 import { NOTIFYING_OFF_TEXT } from "@/lib/monitoring/surface/incident-model";
-import { ALL_RULES_OFF_NOTICE, NO_GATEWAY_NOTICE, NOTIFYING_OFF_NOTICE } from "@/lib/monitoring/surface/rules-model";
+import {
+  ALL_RULES_OFF_NOTICE,
+  NO_BATTERY_DEVICE_NOTICE,
+  NO_GATEWAY_NOTICE,
+  noUsableWarning,
+  NOTIFYING_OFF_NOTICE,
+} from "@/lib/monitoring/surface/rules-model";
 import { GET as signalsRoute } from "../../signals/route";
 import { GET } from "../route";
 
@@ -218,7 +224,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
     expect(on.has("last_checked")).toBe(false);
   });
 
-  it("offers the rule action for the gateway check and the grid outage only, and says when incidents show only in MGM", async () => {
+  it("offers the rule action for each detector the database accepts, battery charge off with no levels, and says when incidents show only in MGM", async () => {
     await setPlugin("notifying", null);
     const res = await view(manager, `/microgrids/${MG}/setup/monitoring`);
     expect(res.status).toBe(200);
@@ -227,7 +233,12 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
     expect(model.actions.map((a) => [a.action, a.enabled, a.prefill?.detector])).toEqual([
       ["monitoring.set-rule", true, "gateway-offline"],
       ["monitoring.set-rule", true, "grid-outage"],
+      ["monitoring.set-rule", true, "battery-charge"],
+      ["monitoring.set-rule", true, "battery-voltage"],
+      ["monitoring.set-rule", true, "meter-voltage"],
     ]);
+    expect(fields(model).get("battery_charge_checked")?.text).toBe("Off: no levels entered");
+    expect(fields(model).get("meter_voltage_checked")?.text).toBe("Off: no levels entered");
     // The microgrid has a gateway (pi2), its rules are their defaults, and Notifying is off.
     expect(model.notice?.text).toBe(NOTIFYING_OFF_NOTICE);
     expect(fields(model).get("gateways")?.ref?.href).toBe(`/microgrids/${MG}/setup/openems-backend`);
@@ -306,5 +317,105 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
     expect(again.top.filter((s) => s.source === "monitoring.checking").map((s) => s.href).sort()).toEqual(
       [`/microgrids/${MG}/setup/monitoring`, `/microgrids/${OTHER_MG}/setup/monitoring`].sort(),
     );
+  });
+
+  it("warns about a battery rule saved on a microgrid with no readable battery device at once, and about one with no usable pack voltage once checked, and refuses neither (#474)", async () => {
+    await setPlugin("monitoring", true);
+    const body = { detector: "battery-voltage", enabled: true, confirmations: 3, quiet_minutes: 30, warn_v: 48, critical_v: 46, cutoff_v: 44 };
+    // No battery device: saved, and said so at once, on the answer and on the page.
+    const saved = await putRule(manager, MG, body);
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as { message: string }).message).toMatch(/no battery device MGM can read/);
+    const before = (await (await view(manager, `/microgrids/${MG}/setup/monitoring`)).json()) as Model;
+    expect(before.notice?.text).toContain(NO_BATTERY_DEVICE_NOTICE);
+    // A battery device with its component id on the gateway: that warning goes, under the person's own read.
+    owner(
+      `INSERT INTO public.devices (id, edge_id, name, device_type, openems_component_id)
+         VALUES ('e4730000-0000-4000-8106-000000000001', '${EDGE}', 'Battery', 'battery', 'ess0')`,
+    );
+    const withDevice = await putRule(manager, MG, body);
+    expect(((await withDevice.json()) as { message: string }).message).toMatch(/warns if the site gives no usable pack voltage/);
+    expect(((await (await view(manager, `/microgrids/${MG}/setup/monitoring`)).json()) as Model).notice?.text ?? "").not.toContain(
+      NO_BATTERY_DEVICE_NOTICE,
+    );
+    // The check has read the site for 30 minutes since the rule was saved and found nothing usable.
+    owner(
+      `INSERT INTO public.monitoring_detector_state (microgrid_id, detector, last_reading_at, last_usable_at, last_evaluated_at, last_attempt_at)
+         SELECT '${MG}', 'battery-voltage', r.updated_at + interval '31 minutes', NULL, now(), now()
+           FROM public.monitoring_rules r WHERE r.microgrid_id = '${MG}' AND r.detector = 'battery-voltage'`,
+    );
+    const after = (await (await view(manager, `/microgrids/${MG}/setup/monitoring`)).json()) as Model;
+    expect(after.notice?.text).toContain(noUsableWarning("battery-voltage"));
+    expect(fields(after).get("battery_voltage_checked")?.text).toBe("On");
+  });
+
+  it("shows a meter voltage summary alone in the list and the watcher, and lists its overlapping meters by name on its page, a meter opened in its quiet period included (#474)", async () => {
+    await setPlugin("monitoring", true);
+    const METER_MG = "e4730000-0000-4000-8102-000000000003";
+    const METER_EDGE = "e4730000-0000-4000-8103-000000000003";
+    const device = (n: number) => `e4730000-0000-4000-8107-00000000000${n}`;
+    const SUMMARY = "e4730000-0000-4000-8105-000000000010";
+    const meterIncident = (n: number) => `e4730000-0000-4000-8105-00000000001${n}`;
+    owner(
+      `INSERT INTO public.microgrids (id, community_id, name, currency, timezone) VALUES ('${METER_MG}', '${COMMUNITY}', 'Monitoring GUI Meter Site', 'UGX', 'Africa/Kampala')`,
+    );
+    owner(
+      `INSERT INTO public.edges (id, microgrid_id, name, openems_edge_id) VALUES ('${METER_EDGE}', '${METER_MG}', 'pi3', 'monitoring-gui-edge-3')`,
+    );
+    owner(
+      `INSERT INTO public.devices (id, edge_id, name, device_type, openems_component_id) VALUES
+         ('${device(1)}', '${METER_EDGE}', 'House meter 1', 'consumption_meter', 'meter11'),
+         ('${device(2)}', '${METER_EDGE}', 'House meter 2', 'consumption_meter', 'meter12'),
+         ('${device(3)}', '${METER_EDGE}', 'House meter 3', 'consumption_meter', 'meter13')`,
+    );
+    owner(
+      `INSERT INTO public.monitoring_incidents (id, org_id, microgrid_id, detector, subject_device_id, severity, started_at, opened_at, facts) VALUES
+         ('${SUMMARY}', '${ORG}', '${METER_MG}', 'meter-voltage', NULL, 'warn', '2026-12-09T09:46:00Z', '2026-12-09T10:00:00Z', '{"meters": 2, "voltageV": 201, "levelV": 207, "readings": 2}'),
+         -- Opened inside the summary's quiet period, before the summary itself.
+         ('${meterIncident(1)}', '${ORG}', '${METER_MG}', 'meter-voltage', '${device(1)}', 'warn', '2026-12-09T09:46:00Z', '2026-12-09T09:50:00Z', '{"voltageV": 201, "levelV": 207, "readings": 2}'),
+         ('${meterIncident(2)}', '${ORG}', '${METER_MG}', 'meter-voltage', '${device(2)}', 'warn', '2026-12-09T09:56:00Z', '2026-12-09T10:00:00Z', '{"voltageV": 204, "levelV": 207, "readings": 2}'),
+         -- A day earlier, over before this summary began.
+         ('${meterIncident(3)}', '${ORG}', '${METER_MG}', 'meter-voltage', '${device(3)}', 'warn', '2026-12-08T09:56:00Z', '2026-12-08T10:00:00Z', '{"voltageV": 204, "levelV": 207, "readings": 2}')`,
+    );
+    owner(
+      `UPDATE public.monitoring_incidents SET resolved_at = '2026-12-08T11:00:00Z', resolution = 'recovered',
+              facts = '{"voltageV": 220, "restoreV": 216, "readings": 2, "durationMs": 3600000}'
+        WHERE id = '${meterIncident(3)}'`,
+    );
+    // Meter 2 recovers inside the summary and goes low again: two incidents of one meter in one summary.
+    owner(
+      `UPDATE public.monitoring_incidents SET resolved_at = '2026-12-09T10:20:00Z', resolution = 'recovered',
+              facts = '{"voltageV": 220, "restoreV": 216, "readings": 2, "durationMs": 1440000}'
+        WHERE id = '${meterIncident(2)}'`,
+    );
+    owner(
+      `INSERT INTO public.monitoring_incidents (id, org_id, microgrid_id, detector, subject_device_id, severity, started_at, opened_at, facts) VALUES
+         ('${meterIncident(4)}', '${ORG}', '${METER_MG}', 'meter-voltage', '${device(2)}', 'warn', '2026-12-09T10:36:00Z', '2026-12-09T10:40:00Z', '{"voltageV": 203, "levelV": 207, "readings": 2}')`,
+    );
+    // The list: the summary alone.
+    const list = (await (await view(manager, `/microgrids/${METER_MG}/incidents`)).json()) as Model;
+    expect(list.body.rows?.map((r) => [r.id, r.cells.condition.text])).toEqual([[SUMMARY, "Low meter voltage"]]);
+    // The watcher: the summary, never a meter's own incident.
+    const signals = await checkingSignals(manager);
+    const ids = signals.top.filter((s) => s.source === "monitoring.incidents").map((s) => s.href);
+    expect(ids).toContain(`/microgrids/${METER_MG}/incidents/${SUMMARY}`);
+    for (const n of [1, 2, 3, 4]) expect(ids.join(" ")).not.toContain(meterIncident(n));
+    // The summary's page: its overlapping meter incidents, by name, read with the person's own client,
+    // keyed by incident (meter 2 has two), open ones first, then the newest.
+    const page = (await (await view(manager, `/microgrids/${METER_MG}/incidents/${SUMMARY}`)).json()) as Model;
+    expect(page.title).toBe("Low meter voltage");
+    const meters = page.body.sections?.find((s) => s.title === "Meters")?.fields ?? [];
+    expect(meters.map((f) => [f.key, (f as unknown as { label: string }).label])).toEqual([
+      [`meter_${meterIncident(4)}`, "House meter 2"],
+      [`meter_${meterIncident(1)}`, "House meter 1"],
+      [`meter_${meterIncident(2)}`, "House meter 2"],
+    ]);
+    expect(fields(page).get("meters_low")?.text).toBe("2");
+    // A meter's own incident, reached by its URL, names its meter.
+    const own = (await (await view(manager, `/microgrids/${METER_MG}/incidents/${meterIncident(1)}`)).json()) as Model;
+    expect(fields(own).get(`meter_${device(1)}`)?.text).toBe("House meter 1");
+    // Neither another organization's manager nor a tenant-only person reaches the page.
+    expect((await view(other, `/microgrids/${METER_MG}/incidents/${SUMMARY}`)).status).toBe(404);
+    expect((await view(tenantUser, `/microgrids/${METER_MG}/incidents/${SUMMARY}`)).status).toBe(404);
   });
 });

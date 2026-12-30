@@ -52,6 +52,7 @@ import {
 } from "@/lib/supabase/__tests__/rls.helpers";
 import { BILLING_CASES } from "./repeat/billing";
 import { COMMUNITY_MANAGEMENT_CASES } from "./repeat/community-management";
+import { ERPNEXT_CASES } from "./repeat/erpnext";
 import { ORGANIZATION_DIRECTORY_CASES } from "./repeat/organization-directory";
 import {
   absentIgnores,
@@ -69,6 +70,7 @@ import { MONITORING_CASES } from "./repeat/monitoring";
 import { NOTIFYING_CASES } from "./repeat/notifying";
 import { OPERATIONS_CASES } from "./repeat/operations";
 import { PAYMENTS_CASES } from "./repeat/payments";
+import { SITE_CHECKS_CASES } from "./repeat/site-checks";
 
 /** One module per plugin with "safe" actions. A plugin's first "safe" action adds its module here. */
 const MODULES: Partial<Record<MgmPluginName, CaseModule>> = {
@@ -80,6 +82,8 @@ const MODULES: Partial<Record<MgmPluginName, CaseModule>> = {
   operations: OPERATIONS_CASES,
   notifying: NOTIFYING_CASES,
   monitoring: MONITORING_CASES,
+  erpnext: ERPNEXT_CASES,
+  "site-checks": SITE_CHECKS_CASES,
 };
 
 const modules = Object.entries(MODULES) as [MgmPluginName, CaseModule][];

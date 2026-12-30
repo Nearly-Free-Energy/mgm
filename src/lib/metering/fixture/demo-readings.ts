@@ -3,9 +3,10 @@
  * meters (demo-dataset.ts), for the fixture provider's `getReadings`
  * (OSS 14, ADR-005).
  *
- * Pure functions of (seed, meter, day): no clock, no I/O, so the same inputs
- * give the same figures on any machine and docs/setup.md can state the
- * expected September usage. Missing data is `null`, never zero.
+ * Pure functions of (seed, meter, day): no I/O and no clock of their own, so
+ * the same inputs give the same figures on any machine and docs/setup.md can
+ * state the expected September usage. The caller passes the time, which only
+ * decides whether a period has ended. Missing data is `null`, never zero.
  *
  * Not meter-energy.ts: that generator keys a day on the microgrid's and the
  * device's UUIDs, which the loader does not pin, so its figures could not be
@@ -14,6 +15,7 @@
  * its bill show different generated figures.
  */
 import type { DeviceReading } from "@/lib/adapters/types";
+import { addDaysToDateKey, startOfDayInZone } from "@/lib/timezone/day-key";
 import { MeteringError } from "../errors";
 import type { MeteringReadRequest } from "../types";
 import {
@@ -27,8 +29,9 @@ import {
 import { fnv1a, mulberry32 } from "./random";
 
 /**
- * Changing the seed, or the generator, changes every demonstration bill on
- * its next regeneration, closed periods included.
+ * Changing the seed, or the generator, changes a demonstration bill when its
+ * period is still a draft and is generated again. A closed period refuses
+ * that, and its bills keep the figures they were closed with.
  */
 export const DEMO_READINGS_SEED = "mgm-synthetic-demo-v1";
 export const MAX_DEMO_DAYS = 366;
@@ -132,17 +135,37 @@ export function periodUsage(
   return { usageKwh: wh / 1000, missingDays };
 }
 
+/** Whether `day`, a local day in `timezone`, is over at `nowMs`. */
+export function dayHasEnded(day: string, timezone: string, nowMs: number): boolean {
+  return nowMs >= startOfDayInZone(addDaysToDateKey(day, 1), timezone).getTime();
+}
+
+export type DemoReadingsOptions = {
+  /** The time the readings are asked for at. */
+  nowMs: number;
+  seed?: string;
+};
+
 /**
  * Billing readings for `request`, one per device. Every device must be a
  * demonstration meter (a `SYNTHETIC-METER-` component id from
  * demo-dataset.ts); any other device is refused with 400, so a synthetic edge
  * that is not the loader's has no readings rather than zero ones. The caller
  * (FixtureMeteringProvider) has already refused devices on real edges.
+ *
+ * A period whose last day has not ended at `nowMs`, in the request's
+ * timezone, has no closing reading yet, so every meter's usage is null, as
+ * the OpenEMS provider's complete-period check gives for one. That holds
+ * whether or not the request sets `requireCompletePeriod`: a generated
+ * figure never covers a day that has not happened.
  */
 export function generateDemoReadings(
   request: MeteringReadRequest,
-  seed: string = DEMO_READINGS_SEED
+  { nowMs, seed = DEMO_READINGS_SEED }: DemoReadingsOptions
 ): DeviceReading[] {
+  // Refuses a malformed or impossible window before the clock is asked.
+  daysInRange(request.startDate, request.endDate);
+  const ended = dayHasEnded(request.endDate, request.timezone, nowMs);
   return request.devices.map((device) => {
     const meter = findDemoMeter(device.componentId);
     if (!meter) {
@@ -153,7 +176,7 @@ export function generateDemoReadings(
     }
     return {
       deviceId: device.id,
-      usageKwh: periodUsage(seed, meter, request.startDate, request.endDate).usageKwh,
+      usageKwh: ended ? periodUsage(seed, meter, request.startDate, request.endDate).usageKwh : null,
       startDate: request.startDate,
       endDate: request.endDate,
     };

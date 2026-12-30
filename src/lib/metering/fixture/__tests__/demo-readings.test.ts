@@ -21,6 +21,8 @@ const byProfile = (profile: string) =>
   DEMO_METERS.find((meter) => meter.profile === profile) as DemoMeter;
 const { startDate, endDate } = DEMO_PERIOD;
 const SEED = DEMO_READINGS_SEED;
+/** Well after the demonstration month. */
+const AFTER = { nowMs: Date.parse("2026-12-01T00:00:00Z") };
 
 describe("demonstration readings", () => {
   it("is deterministic: same inputs give identical output", () => {
@@ -131,12 +133,45 @@ describe("demonstration readings", () => {
   it("gives one reading per device and refuses a meter outside the dataset", () => {
     const base = { microgridId: "mg", startDate, endDate, timezone: DEMO_PERIOD.timezone };
     const devices = DEMO_METERS.map((meter, i) => ({ id: `d${i}`, edgeOpenemsId: DEMO_EDGE_ID, componentId: meter.componentId }));
-    const readings = generateDemoReadings({ ...base, devices });
+    const readings = generateDemoReadings({ ...base, devices }, AFTER);
     expect(readings.map((r) => r.deviceId)).toEqual(devices.map((d) => d.id));
     expect(readings[0]).toEqual({ deviceId: "d0", usageKwh: 23.588, startDate, endDate });
     expect(readings[7].usageKwh).toBeNull();
     expect(() =>
-      generateDemoReadings({ ...base, devices: [{ id: "x", edgeOpenemsId: DEMO_EDGE_ID, componentId: "meter1" }] })
+      generateDemoReadings({ ...base, devices: [{ id: "x", edgeOpenemsId: DEMO_EDGE_ID, componentId: "meter1" }] }, AFTER)
     ).toThrowError(expect.objectContaining({ code: "METERING_INVALID_DATA", statusCode: 400 }));
+  });
+
+  describe("a period that has not ended", () => {
+    const device = (componentId: string) => ({ id: componentId, edgeOpenemsId: DEMO_EDGE_ID, componentId });
+    const december = {
+      microgridId: "mg",
+      startDate: "2026-12-01",
+      endDate: "2026-12-31",
+      timezone: DEMO_PERIOD.timezone,
+      devices: DEMO_METERS.map((meter) => device(meter.componentId)),
+    };
+    const at = (iso: string) => ({ nowMs: Date.parse(iso) });
+
+    it.each([undefined, true])("has no usage when it ends tomorrow (requireCompletePeriod %s)", (requireCompletePeriod) => {
+      const readings = generateDemoReadings({ ...december, requireCompletePeriod }, at("2026-12-30T09:00:00Z"));
+      expect(readings).toHaveLength(DEMO_METERS.length);
+      expect(readings.every((reading) => reading.usageKwh === null)).toBe(true);
+    });
+
+    it("has usage from the local midnight that ends its last day, not UTC's", () => {
+      const usage = (iso: string) => generateDemoReadings(december, at(iso))[0].usageKwh;
+      expect(usage("2026-12-31T20:59:59.999Z")).toBeNull();
+      expect(usage("2026-12-31T21:00:00Z")).toBe(
+        periodUsage(SEED, DEMO_METERS[0], december.startDate, december.endDate).usageKwh
+      );
+    });
+
+    it("still refuses a meter outside the dataset and an impossible window", () => {
+      const now = at("2026-12-30T09:00:00Z");
+      const refused = expect.objectContaining({ code: "METERING_INVALID_DATA", statusCode: 400 });
+      expect(() => generateDemoReadings({ ...december, devices: [device("meter1")] }, now)).toThrowError(refused);
+      expect(() => generateDemoReadings({ ...december, endDate: "2026-02-30" }, now)).toThrowError(refused);
+    });
   });
 });

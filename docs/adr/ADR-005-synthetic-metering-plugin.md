@@ -47,18 +47,24 @@ was left: billing readings and a dataset to bill.
    database UUID, so the setup guide can state each meter's expected usage.
    Missing data is `null`, never zero. Meters are cumulative registers, as in
    the OpenEMS provider's complete-period check: a missing opening or closing
-   day gives `null`; interior gaps do not hide consumption. The seed is fixed
-   in code (`DEMO_READINGS_SEED`); there is no setting for it.
+   day gives `null`; interior gaps do not hide consumption. A period whose last
+   day has not ended, in the period's timezone, gives `null` for every meter,
+   so no bill covers a day that has not happened; the fixture plugin passes the
+   clock in. The seed is fixed in code (`DEMO_READINGS_SEED`); there is no
+   setting for it.
 5. **The dataset is an operator script, not a migration.**
    `supabase/scripts/load-synthetic-demo.sql` creates one community, one
    microgrid, one `SYNTHETIC-EDGE-DEMO-001` edge, eight meters and eight
    tenants in an organization the operator names, only with an explicit
    confirmation value. It stores no readings, tariffs, periods or bills. It
    refuses an organization that already holds a `SYNTHETIC-EDGE-DEMO-` edge,
-   and one with a live (enabled, non-sandbox) merchant account. It gives the
-   demonstration community a payment override with no merchant account, so
-   checkout for its bills is refused even if a merchant account is added to
-   the organization later.
+   one with a live (enabled, non-sandbox) merchant account, and one whose
+   ERPNext connection has customers or invoices turned on, verified or not,
+   because the synthetic tenants and their bills would be written to real
+   books (ADR-012). It checks only when it runs: ERPNext turned on later is not
+   stopped. It gives the demonstration community a payment override with no
+   merchant account, so checkout for its bills is refused even if a merchant
+   account is added to the organization later.
 6. **Reserved ids are refused by the route, not the database.** As recorded in
    #147 and docs/setup.md § "Synthetic site data": while
    `MGM_METERING_FIXTURES` is off, only the edge registration route refuses
@@ -82,23 +88,20 @@ was left: billing readings and a dataset to bill.
   microgrid's and device's UUIDs) and its bill (`demo-readings.ts`, keyed on
   the component id) show different generated figures. Both are marked or
   named synthetic; neither claims to be measured.
-- Watch: changing `DEMO_READINGS_SEED` or the generator changes every
-  demonstration bill on its next regeneration, closed periods included, and
-  the expected figures in docs/setup.md and the generator's test.
-- Scope: provider selection covers billing (generation and line-item usage)
-  and `POST /api/metering/readings` (#507). That route names no provider, so
-  the metering capability reads the microgrid's own through the same
-  selection: the eight demonstration meters come from the `synthetic`
-  provider, each row marked `synthetic: true`, and any other meter on the
-  demonstration microgrid is refused (400). A mixed microgrid gets 409;
-  every other microgrid keeps OpenEMS. A caller still cannot choose a
-  provider.
+- Watch: changing `DEMO_READINGS_SEED` or the generator changes a draft
+  period's demonstration bills when they are generated again, and the expected
+  figures in docs/setup.md and the generator's test. A closed period refuses
+  regeneration, and its bills keep the figures they were closed with.
+- Scope: provider selection covers billing (generation and line-item usage) and
+  `POST /api/metering/readings` (#507). That route names no provider, so the
+  metering capability reads the microgrid's own through the same selection: the
+  eight demonstration meters come from the `synthetic` provider, each row
+  marked `synthetic: true`, and any other meter on the demonstration microgrid
+  has the whole request refused (400). A mixed microgrid gets 409; every other
+  microgrid keeps OpenEMS. A caller still cannot choose a provider.
 - Follow-up, not done here because it touches billing and payments: bills
   computed from synthetic readings are not marked synthetic. The rule to add
   is that they can only be settled by the synthetic payment provider (OSS 15,
   #252). Until then the loader's refusals and the community's empty payment
   override keep them away from a real checkout.
-- Coverage: the unit tests stop at the provider. A database-backed test that
-  generates the September bills from the loaded rows, or a recorded manual
-  run of the walkthrough, is still owed before OSS 14 closes.
 - No Structurizr DSL exists in this repository, so none was updated.

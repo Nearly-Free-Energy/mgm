@@ -407,6 +407,22 @@ export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "ref
   // request (RFC #454 non-goals), which moves this to "per view" against
   // ADR-007 decisions 6 and 7; until then, refused.
   monitoring: "refused",
+  // It contributes no views or watchers yet (RFC #494; ERP 7 adds its
+  // records only). What it will show is an organization's customers,
+  // invoices and their postings to its books, which are billing records
+  // under another name, so it is refused as billing is (ADR-007 decision 6).
+  // If a view of it that carries none of those is ever to be read, that is
+  // its own pull request against decisions 6 and 7.
+  erpnext: "refused",
+  // "per view" since the pull request that lists its two views (#525):
+  // `checks.runs` and `checks.run`, at the page.tsx pages' paths, carry a
+  // run's statuses, readings, limits, counts and dates, and the checklist's
+  // text. A run's title and a line's comment are only in the exts, and the
+  // entries withhold them; no photo, photo link or storage path (ADR-013
+  // decision 7) and no person is in either view. If a view of this plugin
+  // comes to carry a photo, a person, or a title or comment outside an ext,
+  // revisit this with its entries.
+  "site-checks": "per view",
 };
 
 /**

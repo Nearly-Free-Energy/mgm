@@ -87,7 +87,33 @@ describe("FixtureMeteringPlugin", () => {
       ...period,
       devices: DEMO_METERS.map((meter, i) => ({ id: `d${i}`, edgeOpenemsId: DEMO_EDGE_ID, componentId: meter.componentId })),
     };
-    expect(await provider.getReadings(demoRequest)).toEqual(generateDemoReadings(demoRequest));
+    expect(await provider.getReadings(demoRequest)).toEqual(
+      generateDemoReadings(demoRequest, { nowMs: Date.now() })
+    );
+  });
+
+  it("builds a synthetic provider that gives a period no usage until its last day has ended", async () => {
+    vi.stubEnv("MGM_METERING_FIXTURES", "on");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { providers } = await load();
+      const provider = providers.create("synthetic", {} as never);
+      const request = {
+        microgridId: MICROGRID,
+        startDate: "2026-12-01",
+        endDate: "2026-12-31",
+        timezone: "Africa/Kampala",
+        devices: [{ id: "d0", edgeOpenemsId: DEMO_EDGE_ID, componentId: DEMO_METERS[0].componentId }],
+      };
+      // 14:30 in Kampala on 30 December: the period ends tomorrow.
+      vi.setSystemTime(new Date("2026-12-30T11:30:00Z"));
+      expect((await provider.getReadings(request))[0].usageKwh).toBeNull();
+      // Midnight in Kampala, 1 January. The same provider, the clock read again.
+      vi.setSystemTime(new Date("2026-12-31T21:00:00Z"));
+      expect((await provider.getReadings(request))[0].usageKwh).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("builds a synthetic provider that generates each meter's energy, today only up to now", async () => {

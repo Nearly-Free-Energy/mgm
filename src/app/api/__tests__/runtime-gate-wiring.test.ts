@@ -4,7 +4,7 @@
  * must ask with the right plugin, target, and method. The gate's own policy
  * is tested in src/lib/runtime/__tests__/gate.test.ts.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 process.env.SUPABASE_SERVICE_ROLE_KEY ??= "service-role-test-key";
@@ -165,6 +165,15 @@ const CASES: Case[] = [
     },
   },
 ];
+
+// The fixtures' backend is http://localhost:8075, which the backend URL check
+// (src/lib/openems/backend-url.ts) accepts only with the development opt-in.
+beforeEach(() => {
+  vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", "1");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe("routes gated by the MGM runtime", () => {
   beforeEach(() => {
