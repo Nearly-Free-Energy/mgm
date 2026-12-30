@@ -15,10 +15,14 @@ function mapError(error: Extract<MeteringResult<never>, { ok: false }>) {
  * POST /api/metering/readings — per-meter consumption for a date range.
  *
  * Released metering reads route through the metering Cordis capability.
- * The provider is always OpenEMS on this route — callers cannot switch
- * providers (the fixture provider stays available to capability-level
- * consumers such as tests). Each row carries its source and read
- * timestamp; unavailable registers stay null, never zero-filled.
+ * Callers cannot choose a provider: the capability reads the microgrid's
+ * own, as billing and the site day select it (`meteringProviders.select`).
+ * That is OpenEMS, or, while MGM_METERING_FIXTURES is on, the `synthetic`
+ * provider for a microgrid whose edges are all `SYNTHETIC-EDGE-` (ADR-005),
+ * which answers only for the demonstration meters and refuses any other
+ * (400). Each row carries its source and read timestamp, and `synthetic`
+ * when the figure was generated; unavailable registers stay null, never
+ * zero-filled.
  */
 export async function POST(request: NextRequest): Promise<NextResponse> {
   let body: Record<string, unknown>;
@@ -57,7 +61,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       start_date: body.start_date,
       end_date: body.end_date,
       timezone: body.timezone,
-      provider: "openems",
     });
     if (!result.ok) return mapError(result);
     return NextResponse.json({ readings: result.data }, { status: 200 });

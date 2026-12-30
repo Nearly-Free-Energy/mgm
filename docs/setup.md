@@ -1203,8 +1203,12 @@ on purpose, so its bills cannot be paid through a real checkout; payments
 show it as a broken override. Changing the seed or the generator in the code
 changes the bills of a draft period when they are generated again. A closed
 period refuses that, and its bills keep the figures they were closed with.
-`POST /api/metering/readings` still reads only OpenEMS, so it answers 503
-for this microgrid.
+`POST /api/metering/readings` answers this microgrid from the same
+generator: the figures in the table above for the eight meters, each row
+with `"source": "synthetic"` and `"synthetic": true`. If you add any other
+meter to this microgrid, a request that covers it, by name or by asking for
+every meter, is refused whole with 400: no row comes back for the eight
+either.
 
 To remove the dataset, delete the community "Synthetic Demo Community". That
 also deletes its microgrid, edge, meters and tenants, and its billing

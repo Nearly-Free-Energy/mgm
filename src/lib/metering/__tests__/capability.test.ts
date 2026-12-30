@@ -278,6 +278,7 @@ describe("MeteringCapability", () => {
         usageKwh: 42.5,
         source: "fixture",
         readAt: expect.any(String),
+        synthetic: true,
       },
     ]);
   });
