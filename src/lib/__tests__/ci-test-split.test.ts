@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest";
 import config from "../../../vitest.config";
 
 // The test workflow (.github/workflows/test.yml) runs the vitest projects in
-// two jobs: `Database tests` runs `npm run test:rls`, `Test` runs
-// `npm run test:except-rls`. A project neither script selects would run in
+// two jobs: `Database tests` runs `npm run test:rls`, in shards (each check
+// `Database tests k/N` runs `npm run test:rls -- --shard=k/N`), and `Test`
+// runs `npm run test:except-rls`. A project neither script selects would run in
 // no job, with nothing to say so, and one both select would run twice. This
 // reads the two scripts' --project filters as vitest reads them (a name
 // includes that project, `!name` excludes it, no filter or only exclusions
@@ -17,8 +18,11 @@ const root = path.resolve(__dirname, "../../..");
 
 const JOBS = [
   { job: "Test", script: "test:except-rls" },
-  { job: "Database tests", script: "test:rls" },
+  { job: "Database tests ${{ matrix.shard }}/2", script: "test:rls" },
 ] as const;
+
+/** The one sharded job: its matrix must list shards 1 to N for the N its name and command use. */
+const SHARDED = { job: "Database tests ${{ matrix.shard }}/2", script: "test:rls", total: 2 } as const;
 
 function projectNames(): string[] {
   const projects = config.test?.projects ?? [];
@@ -96,7 +100,22 @@ describe("the test workflow runs every vitest project once", () => {
   it.each(JOBS)("job $job runs npm run $script", ({ job, script }) => {
     const block = workflowJobs().get(job);
     expect(block, `test.yml has a job named ${job}`).toBeDefined();
-    expect(block).toMatch(new RegExp(`^\\s+npm run ${script.replace(":", "\\:")}\\s*$`, "m"));
+    const run = script.replace(":", "\\:");
+    const shard = job === SHARDED.job ? ` -- --shard=\\$\\{\\{ matrix\\.shard \\}\\}/${SHARDED.total}` : "";
+    expect(block).toMatch(new RegExp(`^\\s+npm run ${run}${shard}\\s*$`, "m"));
+  });
+
+  // A shard left out of the matrix would leave its files run by no job, with
+  // every check green; a shard listed twice would run its files twice.
+  it("the sharded job's matrix lists shards 1 to N, and its name and command use that N", () => {
+    const block = workflowJobs().get(SHARDED.job);
+    expect(block, `test.yml has a job named ${SHARDED.job}`).toBeDefined();
+    const listed = block!.match(/^ {8}shard:\s*\[([^\]]*)\]\s*$/m)?.[1];
+    expect(listed, "the job's matrix lists its shards on one line").toBeDefined();
+    const shards = listed!.split(",").map((n) => Number(n.trim()));
+    expect(shards).toEqual(Array.from({ length: SHARDED.total }, (_, i) => i + 1));
+    expect(SHARDED.job.endsWith(`/${SHARDED.total}`)).toBe(true);
+    expect(block).toMatch(/^ {6}fail-fast:\s*false\s*$/m);
   });
 
   // A whole-suite `npm test` or `vitest run` in either job would run every

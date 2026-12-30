@@ -144,3 +144,21 @@ merger checklist's item 2 now reads: `Test`, `Database tests`, `CodeQL` (both
 entries) and `Build` are green. Where another ADR or document says a
 database-backed suite of the `rls` project runs in the `Test` gate, read it
 as the `Database tests` job.
+
+### Amendment (16 Dec 2026): `Database tests` runs as two shards
+
+`Database tests` had grown to 35 to 40 minutes on `main` by 15 December 2026,
+and on 16 December two runs were cancelled at its 45-minute limit with no
+test failed. As this ADR's 9 December amendment and the job's own comment
+foresaw, it now runs the `rls` project in two shards rather than with a higher
+limit: a matrix job whose two checks are `Database tests 1/2` and
+`Database tests 2/2`, each starting a Supabase of its own and running
+`npm run test:rls -- --shard=k/2`. Vitest splits the project by file, so each
+shard's files still run one at a time, and two files that share a fixture run
+either one after the other in one shard or against different databases. Both
+shards are required; one failing does not cancel the other
+(`fail-fast: false`). `src/lib/__tests__/ci-test-split.test.ts` also fails
+while the matrix's shards are not 1 to N of the N in the job's name and
+command. What the checks prove together is unchanged. The merger checklist's
+item 2 now reads: `Test`, `Database tests` (both shards), `CodeQL` (both
+entries) and `Build` are green.

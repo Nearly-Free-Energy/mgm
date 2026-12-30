@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { BUNDLED_DETECTORS, DetectorRegistry, createDetectorRegistry } from "../registry";
 
 describe("detector registry", () => {
-  it("holds the four bundled detectors, each under its own name", () => {
+  it("holds the five bundled detectors, each under its own name", () => {
     const registry = createDetectorRegistry();
     expect(registry.list().map((d) => d.name)).toEqual([
       "gateway-offline",
       "grid-outage",
       "battery-charge",
       "battery-voltage",
+      "meter-voltage",
     ]);
     for (const [name, detector] of Object.entries(BUNDLED_DETECTORS)) {
       expect(detector.name).toBe(name);
@@ -37,7 +38,9 @@ describe("detector registry", () => {
   });
 
   it("answers nothing for a name it does not hold", () => {
-    expect(createDetectorRegistry().resolve("meter-voltage")).toBeUndefined();
+    expect(createDetectorRegistry().resolve("no-such-detector")).toBeUndefined();
+    // meter-voltage is registered since MON 7 (#474).
+    expect(createDetectorRegistry().resolve("meter-voltage")).toBe(BUNDLED_DETECTORS["meter-voltage"]);
   });
 
   it("gives defaults only to the detectors that suit any site, and they pass their own check", () => {
@@ -47,5 +50,6 @@ describe("detector registry", () => {
     }
     expect(BUNDLED_DETECTORS["battery-charge"].defaults).toBeNull();
     expect(BUNDLED_DETECTORS["battery-voltage"].defaults).toBeNull();
+    expect(BUNDLED_DETECTORS["meter-voltage"].defaults).toBeNull();
   });
 });

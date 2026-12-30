@@ -22,9 +22,14 @@ export type MonitoringReading = { at: number; site: SiteNow | null };
 
 /**
  * What a condition is about: the site (a grid outage, an unreadable
- * backend) or one gateway, by MGM's edge id.
+ * backend), one gateway, by MGM's edge id, or one meter, by MGM's device id
+ * (meter-voltage, MON 7 #474). A meter's condition never hands a notice
+ * over (decision 10; PlannedTransition.noticeFacts in ./evaluate.ts).
  */
-export type Subject = { kind: "site" } | { kind: "gateway"; edgeId: string };
+export type Subject = { kind: "site" } | { kind: "gateway"; edgeId: string } | { kind: "meter"; deviceId: string };
+
+/** What a present read covered, by MGM id, as the source's sources were chosen (Metering's pickSiteNowSources). */
+export type CoveredSubjects = { gatewayEdgeIds: readonly string[]; meterDeviceIds: readonly string[] };
 
 export type TransitionKind = "opened" | "escalated" | "resolved";
 
@@ -73,6 +78,24 @@ export type ParamsProblem = {
 
 export type ParamsCheck<P> = { ok: true; params: P } | { ok: false; problems: ParamsProblem[] };
 
+/**
+ * What a detector's summary of its meters is given: the reading, its rule's
+ * params, the site subject's own stored state, and each meter judged in
+ * this evaluation with its state after the reading and the transition the
+ * reading made, if any.
+ */
+export type SummaryInput<P> = {
+  reading: MonitoringReading;
+  params: P;
+  state: DetectorState | null;
+  /**
+   * Each meter judged on this reading: its state after it (`state`), the
+   * state stored before it (`previous`, null when none was), and its
+   * transition.
+   */
+  meters: readonly { deviceId: string; state: DetectorState; previous: DetectorState | null; transition: Transition | null }[];
+};
+
 export type DetectorInput<P> = {
   reading: MonitoringReading;
   subject: Subject;
@@ -87,7 +110,18 @@ export interface Detector<P> {
   readonly defaults: P | null;
   /** Refuses parameters out of range, out of order, or that could never fire or resolve. */
   checkParams(raw: unknown): ParamsCheck<P>;
-  /** The subjects it judges, given the microgrid's gateways (MGM edge ids) as stored, not as read. */
-  subjects(gatewayEdgeIds: readonly string[]): Subject[];
+  /**
+   * The subjects it judges, given the gateways and meters the read covered
+   * (MGM ids), as stored, not as read.
+   */
+  subjects(covered: CoveredSubjects): Subject[];
   evaluate(input: DetectorInput<P>): DetectorResult;
+  /**
+   * For a detector that judges meters: its site subject's condition, judged
+   * from the meters' after each of them (planEvaluation calls it in place of
+   * `evaluate` for the site subject, after every meter). Its transitions
+   * are the only ones of the detector that hand a notice over; a meter's
+   * hand over none (decision 10).
+   */
+  summarize?(input: SummaryInput<P>): DetectorResult;
 }

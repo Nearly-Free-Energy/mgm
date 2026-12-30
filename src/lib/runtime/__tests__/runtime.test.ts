@@ -87,6 +87,8 @@ describe("MGM root runtime", () => {
       "operations-surface",
       "notifying-surface",
       "monitoring-surface",
+      "erpnext-surface",
+      "site-checks-surface",
       "metering-providers",
       "openems-metering",
       "fixture-metering",
@@ -114,6 +116,7 @@ describe("MGM root runtime", () => {
       "battery-voltage",
       "gateway-offline",
       "grid-outage",
+      "meter-voltage",
     ]);
     expect(runtime.noticeChannels.ids()).toEqual(["email"]);
     // No model provider without the installation's credential (ADR-007 decision 5).
@@ -145,6 +148,11 @@ describe("MGM root runtime", () => {
       "monitoring monitoring.incidents",
       "monitoring monitoring.incident",
       "monitoring monitoring.rules",
+      "erpnext erpnext.setup",
+      "erpnext erpnext.mapping",
+      "erpnext erpnext.postings",
+      "site-checks checks.runs",
+      "site-checks checks.run",
     ]);
     expect([...new Set(runtime.mgmSurface.snapshot().nav.map((entry) => entry.plugin))]).toEqual([
       "organization-directory",
@@ -154,6 +162,8 @@ describe("MGM root runtime", () => {
       "payments",
       "tenant-app",
       "notifying",
+      "erpnext",
+      "site-checks",
     ]);
     expect(runtime.mgmSurface.snapshot().guis).toEqual([GRIDTOP_META]);
   });

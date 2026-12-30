@@ -676,15 +676,26 @@ async function getOpenEmsSiteSamples(
   };
 }
 
+/** A meter's phase voltage channels, in mV. */
+const PHASES = ["VoltageL1", "VoltageL2", "VoltageL3"] as const;
+
 /** The deadline of one present read: its configuration read, the status request and every gateway's values. */
 export const SITE_NOW_TIMEOUT_MS = 10_000;
 
 /**
  * A battery power under this, either way, is idle: a resting pack's power
  * reading wanders a few watts either side of zero, and a direction taken
- * from its sign alone would call that charging or discharging (and resolve
- * or count toward a low-voltage incident with nothing charging the pack).
- * 50 W is well under any real charge or load on the sites MGM runs.
+ * from its sign alone would call that charging (and resolve a low-voltage
+ * incident with nothing charging the pack). 50 W is well under any real
+ * charge or load on the sites MGM runs.
+ *
+ * Left at 50 W without the pilot's night readings (#456 review note 3,
+ * MON 7 #474): battery-voltage counts every reading that is not charging
+ * toward opening, idle ones included (decided on #454, 12 December 2026),
+ * so a slow drain under this band is still counted, and the band matters
+ * only for resolving, where a slow charge read as idle only delays the end.
+ * If a detector comes to treat idle and discharging differently again,
+ * measure a night drain first.
  */
 export const BATTERY_IDLE_W = 50;
 
@@ -703,15 +714,70 @@ export const BATTERY_IDLE_W = 50;
  *   battery device, as getSiteSamples reads them, so an alert and the day's
  *   chart agree. If getSiteSamples moves to other channels (the edge's
  *   `_sum/EssSoc` and `_sum/EssDischargePower`, say), move these with it.
- * - Pack voltage: `BatteryVoltage` of the same battery device, read as V.
- *   MGM's device model cannot say which component holds a pack voltage or
- *   in what unit: OpenEMS defines no ESS channel for it, and the pilot has
- *   one on its ESS (ess0) and on its battery inverter. This holds only while
- *   the registered battery device is a component with that channel in V; if
- *   a site registers one whose voltage is named otherwise (OpenEMS's Battery
- *   nature calls it `Voltage`) or given in mV, this must change, and until
- *   then its pack voltage is absent or out of range, which a detector counts
- *   as no data, never as a low battery.
+ *   On the pilot's SRNE driver `ActivePower` is the battery's DC power
+ *   (#456 review note 1), read from NFE's OpenEMS source, not from the
+ *   pilot (Nearly-Free-Energy/openems, main at ceac23d3, 27 July 2026):
+ *   io.openems.edge.ess.srne/src/io/openems/edge/ess/srne/ess/SrneEssImpl.java
+ *   sets `ActivePower` and `DcDischargePower` alike to BatteryVoltage (mV)
+ *   times BatteryCurrent (mA) / 10^6, in W, positive while discharging
+ *   (its comment: validated on the ASP48120SH3). So the direction comes
+ *   from the pack's own current, and PV charging the pack reads as
+ *   charging. A hybrid ESS whose `ActivePower` is its AC output (PV
+ *   included) would not: if such a site is registered, read
+ *   `DcDischargePower` here and in getSiteSamples together.
+ *   The battery current channel's own text in SrneEss.java says the
+ *   opposite sign ("positive for charge and negative for discharge"); the
+ *   Impl's validated comment is followed here, and a live reading at the
+ *   pilot bore it out (#510, 14 December 2026: `ActivePower` and
+ *   `BatteryCurrent` both negative while Soc rose, from the grid and from
+ *   PV, and both positive while it fell). If the pilot's SRNE driver or
+ *   firmware changes, check the sign again.
+ *   battery-voltage takes its direction from this sign alone: a charging
+ *   reading resolves its incident and breaks an opening run, so a sign the
+ *   wrong way round would keep a draining pack from ever opening one.
+ * - Pack voltage: `BatteryVoltage` of the same battery device, in mV, read
+ *   as V (/1000) (#456 review note 2). On the SRNE driver the channel is
+ *   declared in mV (`Unit.MILLIVOLT`, SrneEss.java in the same package) and
+ *   filled from Modbus register 0x0101, in 0.1 V, scaled by SCALE_FACTOR_2
+ *   (SrneEssImpl.java), so a 51.2 V pack reads 51200; the battery
+ *   inverter's `BatteryVoltage`
+ *   (batteryinverter/SrneBatteryInverter.java) is mV too. Read as V, as
+ *   before this, it was 51 200 V, out of every plausible range, so a
+ *   battery-voltage rule could never have fired. MGM's device model cannot
+ *   say which component holds a pack voltage or in what unit: OpenEMS
+ *   defines no ESS channel for it. This holds only while the registered
+ *   battery device is a component with that channel in mV; if a site
+ *   registers one whose voltage is named otherwise (OpenEMS's Battery
+ *   nature calls it `Voltage`) or given in another unit, this must change.
+ *   Until then its pack voltage is absent or outside the rule's band
+ *   (battery-voltage.ts), which the detector counts as no reading and the
+ *   rules page warns about, never as a low battery. Checked live at the
+ *   pilot (#510, 14 December 2026): `ess0/BatteryVoltage` read 51171 to
+ *   54464 over a day.
+ * - Meter voltage (MON 7, #474): `VoltageL1`..`L3` of each house meter, in
+ *   mV, read as V, and the highest phase that reported is the meter's
+ *   voltage, as grid-outage reads the grid meter's phases. Not the meter's
+ *   `Voltage`: OpenEMS's ElectricityMeter declares `Voltage` in mV, and
+ *   a single-phase driver (SinglePhaseMeter, the Eastron SDM120's
+ *   MeterEastronSdm120Impl, say) reads it from the meter and copies it to
+ *   its configured phase, leaving the other two phases null, so its highest
+ *   phase is its `Voltage`; but a three-phase driver that fills `Voltage`
+ *   through ElectricityMeter.calculateAverageVoltageFromPhases averages the
+ *   phases, and a single-phase house on such a meter, with its unused
+ *   phases at 0 V, would read a third of its supply and look low on every
+ *   check. The highest phase is right for both (read from NFE's OpenEMS
+ *   source, Nearly-Free-Energy/openems at 57a7c6da, io.openems.edge.meter.api
+ *   ElectricityMeter.java and SinglePhaseMeter.java). MGM's device rows
+ *   keep no factory id, so which driver a site's tenant meters run is not
+ *   known here. At the pilot they are CHINT DDSU666 (single-phase): read
+ *   live on 14 December 2026 (#476), each meter's `VoltageL1` equalled its
+ *   `Voltage`, in mV, and `VoltageL2`/`L3` had no value. A value
+ *   in another unit (V, read as mV, is under 1 V) falls outside
+ *   METER_PLAUSIBLE_V (src/lib/monitoring/detectors/meter-voltage.ts) and is
+ *   no reading, which the rules page warns about.
+ *   Each meter adds three channels to its gateway's one values request, so
+ *   SITE_NOW_METERS_MAX meters cost channels, not requests; how long a read
+ *   of a full site takes against SITE_NOW_TIMEOUT_MS has not been measured.
  *
  * Values are asked only of gateways the status answer calls online: the
  * backend can keep an offline gateway's last values, which are not present
@@ -725,6 +791,7 @@ async function getOpenEmsSiteNow(
   request: SiteNowRequest
 ): Promise<SiteNow> {
   const { gateways, battery, gridMeter } = request.sources;
+  const meters = request.sources.meters ?? [];
   const readable = (device: DeviceConfig | null) =>
     device?.edgeOpenemsId && device.componentId ? device : null;
   const grid = readable(gridMeter);
@@ -744,6 +811,7 @@ async function getOpenEmsSiteNow(
   };
   want(grid, ["VoltageL1", "VoltageL2", "VoltageL3"]);
   want(ess, ["Soc", "BatteryVoltage", "ActivePower"]);
+  for (const meter of meters) want(readable(meter), [...PHASES]);
 
   const edgeIds = [...new Set([
     ...gateways.map((gateway) => gateway.edgeOpenemsId),
@@ -751,7 +819,7 @@ async function getOpenEmsSiteNow(
   ])];
   if (edgeIds.length === 0) {
     // Nothing to read: no configuration is resolved, no credential decrypted.
-    return { readAt: Date.now(), gateways: [], grid: {}, battery: {} };
+    return { readAt: Date.now(), gateways: [], grid: {}, battery: {}, meters: meters.map((meter) => ({ deviceId: meter.id })) };
   }
 
   // One deadline for the whole read (#456 review note 4): the configuration
@@ -805,6 +873,13 @@ async function getOpenEmsSiteNow(
     return found ? { value: found.value / divisor, at: found.at } : undefined;
   };
   const power = read(ess, "ActivePower");
+  /** The highest phase a meter reported, with its time; absent when none did. */
+  const highestPhase = (meter: DeviceConfig) => {
+    const device = readable(meter);
+    return PHASES.map((phase) => read(device, phase, 1000))
+      .filter((value): value is SiteValue => value !== undefined)
+      .reduce<SiteValue | undefined>((high, value) => (high === undefined || value.value > high.value ? value : high), undefined);
+  };
   return {
     readAt: Date.now(),
     gateways: gateways.map((gateway) => ({
@@ -819,12 +894,16 @@ async function getOpenEmsSiteNow(
     }),
     battery: present({
       socPct: read(ess, "Soc"),
-      voltageV: read(ess, "BatteryVoltage"),
+      voltageV: read(ess, "BatteryVoltage", 1000),
       powerW: power && {
         ...power,
         direction:
           power.value >= BATTERY_IDLE_W ? "discharging" : power.value <= -BATTERY_IDLE_W ? "charging" : "idle",
       },
+    }),
+    meters: meters.map((meter) => {
+      const voltageV = highestPhase(meter);
+      return voltageV ? { deviceId: meter.id, voltageV } : { deviceId: meter.id };
     }),
   };
 }

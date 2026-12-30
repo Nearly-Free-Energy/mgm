@@ -8,7 +8,7 @@
  * tenant rows gets the answer a missing page gets.
  *
  * The duties are written under test jobs (WORKER_JOBS' real jobs,
- * notifying-deliver and monitoring-evaluate, have workers their migrations
+ * notifying-deliver, monitoring-evaluate and erpnext-sync, have workers their migrations
  * create, which this suite leaves alone) in one owner
  * block that re-issues fn_worker_job_spec and puts
  * the migration's definition back before it commits, as

@@ -281,6 +281,9 @@ export const STATUS_MAPS = {
     on:      { label: "On",               tone: "success", dot: true },
     off:     { label: "Off",              tone: "neutral"            },
     default: { label: "On, with defaults", tone: "success"            },
+    // A detector with no defaults and no rule (the battery detectors): off
+    // until a site's levels are entered (RFC #454 § 4.4, MON 7 #474).
+    unset:   { label: "Off: no levels entered", tone: "neutral"       },
   },
   // Operations day tile statuses: a grid cut, the battery at its discharge
   // floor, houses without power.
@@ -319,6 +322,56 @@ export const STATUS_MAPS = {
     failing: { label: "Failing",     tone: "danger",  dot: true },
     stopped: { label: "Not running", tone: "danger",  dot: true },
     behind:  { label: "Behind",      tone: "warning", dot: true },
+  },
+  // An ERPNext posting's status (erpnext.postings, RFC #494 § 6.3) — mirrors
+  // PostingStatus in src/lib/erpnext/sync-repository.ts and the CHECK on
+  // erpnext_postings.status (20261215100000). Needs attention and failed
+  // carry a dot: each asks a person to look, and each offers Retry now.
+  erpnextPosting: {
+    pending: { label: "Waiting",          tone: "neutral"            },
+    held:    { label: "Held",             tone: "warning"            },
+    drafted: { label: "Draft in ERPNext", tone: "success"            },
+    posted:  { label: "Recorded",         tone: "success", dot: true },
+    blocked: { label: "Needs attention",  tone: "danger",  dot: true },
+    failed:  { label: "Failed",           tone: "danger",  dot: true },
+    skipped: { label: "Skipped",          tone: "neutral"            },
+  },
+  // Whether the organization's ERPNext connection, as it stands, passed its
+  // test (erpnext.setup): only a verified connection is sent anything.
+  erpnextConnection: {
+    verified:   { label: "Tested",     tone: "success", dot: true },
+    unverified: { label: "Test not passed", tone: "warning"       },
+    not_saved:  { label: "Not saved",  tone: "neutral"            },
+  },
+  // What MGM records in the books, per kind (erpnext.setup): customers off
+  // or on, invoices off or as drafts.
+  erpnextMode: {
+    off:   { label: "Off",    tone: "neutral"            },
+    on:    { label: "On",     tone: "success", dot: true },
+    draft: { label: "Drafts", tone: "success", dot: true },
+  },
+  // Whether the account mapping is saved (erpnext.setup); nothing is
+  // recorded without one (ADR-012 D3).
+  erpnextMapping: {
+    saved:     { label: "Saved",     tone: "success" },
+    not_saved: { label: "Not saved", tone: "warning" },
+  },
+  // A site check result's status (RFC #525, ADR-013 decision 5), as
+  // check_results_status_known lists them (20261221100000). Fails and
+  // clarify carry a dot: each asks a person to act before the run can be
+  // signed. If that CHECK's list changes, revisit.
+  siteCheckResult: {
+    open:           { label: "Open",           tone: "neutral"            },
+    meets:          { label: "Meets",          tone: "success"            },
+    fails:          { label: "Fails",          tone: "danger",  dot: true },
+    clarify:        { label: "Clarify",        tone: "warning", dot: true },
+    not_applicable: { label: "Not applicable", tone: "neutral"            },
+    monitoring:     { label: "Monitoring",     tone: "warning"            },
+  },
+  // A site check run's state (check_runs_status_known, 20261221100000).
+  siteCheckRun: {
+    in_progress: { label: "In progress", tone: "warning" },
+    submitted:   { label: "Submitted",   tone: "success" },
   },
 } as const satisfies Record<string, Record<string, StatusEntry>>;
 

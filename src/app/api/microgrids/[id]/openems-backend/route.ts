@@ -70,7 +70,8 @@ const UUID_RE =
  *   1. Validate body shape → 400 on malformed (SaveConnectionBody).
  *      Accepts known_edge_ids as string[] (non-array → 400).
  *      backendUrl must additionally pass `validateBackendUrl` (src/lib/openems/backend-url.ts):
- *      absolute https:// URL (http:// for localhost only), no embedded
+ *      absolute https:// URL (localhost, over http:// too, only with
+ *      MGM_OPENEMS_ALLOW_LOCALHOST=1), no embedded
  *      credentials, no private/loopback/link-local literal host.
  *   2. Permission check via currentUserCanAccessMicrogrid. 404 if the
  *      microgrid is hidden/missing (don't leak existence with a 403).

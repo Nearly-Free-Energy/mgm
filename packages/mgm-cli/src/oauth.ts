@@ -5,7 +5,7 @@
  * OAuth server as the discovery answer names it.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { CliError } from "./errors.ts";
+import { CliError, Unreachable } from "./errors.ts";
 import { type Fetch, readJson, readRefusal, send } from "./http.ts";
 
 /**
@@ -52,12 +52,33 @@ export function authorizeAddress(
 /** What Supabase Auth's token endpoint gives a client. */
 export type Tokens = { accessToken: string; refreshToken: string; expiresAt: number };
 
-/** A refusal from the token endpoint (4xx): the code or the refresh token is no longer good. */
+/**
+ * A definite refusal from the token endpoint: a 400 or 401 whose error code
+ * is one of REFUSAL_CODES, saying the code or the refresh token is no longer
+ * good. Every other answer but 200 (a redirect, a 404 while the OAuth
+ * server is off, a proxy's 403 page, an unknown code) throws Unreachable
+ * instead, so nothing concludes from it that a session has ended.
+ */
 export class TokenRefused extends CliError {
   constructor(message: string) {
     super("token_refused", message);
   }
 }
+
+/**
+ * The error codes by which Supabase Auth refuses a code or a refresh token
+ * itself: the OAuth server's `invalid_grant`, and the codes its refresh
+ * answers with (`refresh_token_not_found` and the others). If Auth comes to
+ * refuse a spent token with another code, add it here, or that refusal is
+ * reported as no answer.
+ */
+export const REFUSAL_CODES: ReadonlySet<string> = new Set([
+  "invalid_grant",
+  "refresh_token_not_found",
+  "refresh_token_already_used",
+  "session_not_found",
+  "session_expired",
+]);
 
 type TokenEndpoint = { tokenUrl: string; anonKey: string; clientId: string };
 
@@ -73,7 +94,13 @@ async function tokenRequest(fetch: Fetch, endpoint: TokenEndpoint, form: Record<
   }
   if (res.status !== 200) {
     const refusal = await readRefusal(res);
-    throw new TokenRefused(refusal.error || `the sign-in server answered ${res.status}`);
+    if ((res.status === 400 || res.status === 401) && refusal.code !== null && REFUSAL_CODES.has(refusal.code)) {
+      throw new TokenRefused(refusal.error || refusal.code);
+    }
+    throw new Unreachable(
+      `${new URL(endpoint.tokenUrl).origin} answered ${res.status}${refusal.error ? `: ${refusal.error.slice(0, 300)}` : ""}, not an answer about the token`,
+      res.status,
+    );
   }
   const body = await readJson(res);
   const expiresIn = Number(body?.expires_in);

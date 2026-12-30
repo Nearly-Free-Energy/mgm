@@ -455,13 +455,20 @@ never left with a stopped run and no way to finish the investigation.
        decisions 1 and 2 forbid beyond one request stays forbidden.
    - **Starting limits, to be tuned after the first runs** (they involve money
      and are tushabe's numbers): 12 model calls, 8 tool calls, 120 seconds of
-     wall clock (the host's function limit is 300 seconds: unverified here, to
-     be re-read when A3-8 sets the route's duration), a per-run token ceiling,
+     wall clock (the assist route, A3-8, sets its `maxDuration` to 300
+     seconds, taking the host's function limit to be 300 seconds; that limit
+     is checked where the installation runs before each deploy,
+     `docs/releasing.md`, "Deploying an asset"), a per-run token ceiling,
      a per-operation cost cap, one assisted run per operation, and a cap on
-     assisted runs per organization over 24 hours, counted in the database.
-     The token and cost figures are set by A3-9 and A3-12 with the first real
-     runs. Nothing else in MGM bounds them: the limits in
-     `client-limits.ts` are per process and skip browser sessions.
+     assisted runs per organization over 24 hours, counted in the database:
+     50, set by the A3-9 migration (#386, `20261130120000`). The reserve
+     refuses when the organization already has 50 runs that started in the
+     last 24 hours (`v_count >= c_cap`), so the 50th run is allowed and the
+     51st is refused; the count takes every run whatever its status, expired
+     runs included (the reservation row, below). The token and cost figures
+     are set by A3-12 with the first real runs. Nothing else in MGM bounds
+     them: the limits in `client-limits.ts` are per process and skip browser
+     sessions.
    - **Proposed: cancellation is cooperative.** Before each model call the run reads the
      operation's state; a Cancel stops the next call. A call already in flight
      finishes, so the cost after a cancel is bounded by one call, not zero.
@@ -484,14 +491,34 @@ never left with a stopped run and no way to finish the investigation.
      has no run yet (one per operation), and the organization's count over 24
      hours, and refuses with a closed code when any fails. A second concurrent
      assist for the same operation or past the cap is refused before it
-     spends anything. **A stale-row expiry rule** keeps a crashed run from
-     counting forever or blocking forever: a reservation still `running` after
-     the run's wall-clock limit plus a margin is treated as ended with an
-     `expired` outcome the next time the function runs, as the operations
-     retention pass ends an expired `running` operation
-     (`docs/investigation-evidence.md` §8). The margin is A3-9's, chosen
-     against the function limit. The final write fills in the counts and the
-     outcome.
+     spends anything. **A stale-row expiry rule** ends a crashed run: a
+     reservation still `running` ten minutes or more after it started is an
+     expired run. The ten minutes are the 300 seconds of the assist route's
+     `maxDuration` (A3-8, `assist/route.ts`) plus a 300-second margin for a
+     final write that follows the last model call; if the route's duration
+     changes, the margin changes with it, in a new migration. **Where the
+     expiry is written:** the reserve function, called for any operation of
+     an organization, marks every stale reservation of that organization
+     `expired`, not only the one of the operation it was called for (it
+     passes over a row a final write holds locked at that moment), and the
+     mark is kept only when that reserve succeeds: a refused reserve raises,
+     which rolls the mark back. Nothing else writes it, and no scheduled
+     pass does. So a stale row can read `running` until the organization's
+     next successful reserve. That changes no answer: the one-run rule
+     refuses a second run for an operation that has a run row of any status;
+     the final write refuses a reservation ten minutes old or older, whatever
+     its stored status; the cap counts every row; and the investigation page
+     (A3-10) shows a stale `running` row as expired by its age
+     (`effectiveRunStatus`, `src/lib/operations/assistant-run.ts`). **An
+     expired run still counts toward the organization's 24-hour cap**,
+     because a run that timed out very likely spent tokens before it died, so
+     a looping failure meets the cap instead of retrying past it. It also
+     keeps its operation's one run: that is what the migration does today,
+     so a crashed run is not retried silently and the operator starts a new
+     investigation; whether it should stay so is open ("Open, with owners").
+     A crashed run therefore holds a cap slot until 24 hours after it
+     started, like any other run. The final write fills in the counts and
+     the outcome.
    - **Proposed: provenance is operator-attested.** The run record is written by a
      function the operator's session calls with figures the session supplies,
      and the result is written by another call. Nothing in the database ties a
@@ -569,17 +596,21 @@ never left with a stopped run and no way to finish the investigation.
   evaluation packet with the date. Claude Sonnet 5.5's Covered Model status and
   retention page are not verified here (decision 5, 1 December 2026). Owner:
   whoever signs off.
-- **Token ceiling, cost cap and the reservation's stale margin** (decision 6):
-  A3-12 sets starting values, 500,000 tokens and a cost of 1.00 (US dollars,
-  priced from the vendor's published rates, in `PROVIDER_BUDGETS`,
-  `src/lib/operations/assisted-wiring.ts`), to be tuned from the first runs;
-  the stale margin is A3-9's. Owner: tushabe.
-- **Whether a crashed run frees its operation** (decision 6, the reservation
-  row): the A3-9 migration (#386) keeps an expired reservation as the
-  operation's one run, so a crash neither leaks the cap nor retries silently,
-  and the operator starts a new investigation; the alternative lets an expired
-  run be replaced for the same operation. Owner: tushabe, with arindahills as
-  code owner.
+- **Token ceiling and cost cap** (decision 6): A3-12 sets starting values,
+  500,000 tokens and a cost of 1.00 (US dollars, priced from the vendor's
+  published rates, in `PROVIDER_BUDGETS`,
+  `src/lib/operations/assisted-wiring.ts`), to be tuned from the first runs.
+  The per-organization cap (50) and the stale margin (ten minutes) are the
+  A3-9 migration's (#386); each change is a new migration, and
+  `src/lib/operations/__tests__/assistant-run.test.ts` fails while the
+  page's copies of them differ from the function's. Owner: tushabe.
+- **Whether a crashed run should free its operation** (decision 6, the
+  reservation row). What happens today is not open: the A3-9 migration
+  (#386) keeps an expired reservation as the operation's one run and counts
+  it toward the cap, so a crash neither escapes the cap nor retries silently,
+  and the operator starts a new investigation. What is open is whether to
+  change that, so that an expired run can be replaced for the same
+  operation. Owner: tushabe, with arindahills as code owner.
 - **Manual baseline time** (decision 2): arindahills reports it once the
   manual arm is run, as `docs/investigation-cases.md` §5 describes.
 - **Row shape and size** of the investigation view (decision 3): measured in
@@ -608,10 +639,11 @@ Better:
   can Continue once #376 merges (A3-8 waits for it). No new failure code is
   added to an enum that cannot shrink.
 - **Proposed (decision 6, the reservation row):** the cap on assisted runs
-  holds under concurrent requests, and a crash does not leak the cap. Whether
-  a crashed run also frees its operation for another run is open: the
-  migration proposed for A3-9 keeps the operation's one run used, so the
-  operator starts a new investigation (see "Open, with owners").
+  holds under concurrent requests, and a crashed run counts toward it, so a
+  looping failure meets the cap. A crashed run does not free its operation
+  for another run: the A3-9 migration (#386) keeps the operation's one run
+  used, so the operator starts a new investigation. Whether that should
+  change is open (see "Open, with owners").
 - What leaves the installation, to whom and under which terms is written
   down before any model runs, and an organization chooses it.
 
@@ -632,6 +664,9 @@ Worse, or to watch:
   generalises; the evaluation packet says so.
 - The per-organization cap and the run record need a migration, which is a
   code-owned, forward-only change under CLAUDE.md's migration rules.
+- A crashed run holds one of its organization's cap slots until 24 hours
+  after it started, like a run that finished, and repeated crashes can use
+  the whole cap.
 - A model that is not a Covered Model has the vendor's default retention;
   the installation accepts it by setting the key.
 

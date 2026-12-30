@@ -180,6 +180,15 @@ function edgesSelectHandler(rows: { openems_edge_id: string }[]) {
 
 // ── Tests ────────────────────────────────────────────────────────────────
 
+// The fixtures' backend is http://localhost:8075, which the backend URL check
+// (src/lib/openems/backend-url.ts) accepts only with the development opt-in.
+beforeEach(() => {
+  vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", "1");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe("PUT /api/microgrids/[id]/openems-backend", () => {
   afterEach(() => vi.unstubAllEnvs());
   beforeEach(() => {
@@ -268,7 +277,7 @@ describe("PUT /api/microgrids/[id]/openems-backend", () => {
       expect(json.status).toBe("zero_edges");
     });
 
-    it("accepts http://localhost (documented development case)", async () => {
+    it("accepts http://localhost with MGM_OPENEMS_ALLOW_LOCALHOST=1 (development)", async () => {
       registerFrom(mgSelectHandler({ id: MG_ID, name: MG_NAME }));
       registerFrom(billingPeriodsHandler([]));
       registerFrom(mgUpdateHandler());
@@ -276,6 +285,19 @@ describe("PUT /api/microgrids/[id]/openems-backend", () => {
 
       const res = await put("http://localhost:8075");
       expect(res.status).toBe(200);
+    });
+
+    it.each([
+      ["http://localhost:8075"],
+      ["https://localhost:8443"],
+      ["https://openems.localhost"],
+    ])("refuses %s with 400 and touches no DB call without the opt-in", async (url) => {
+      vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", undefined);
+      const res = await put(url);
+      expect(res.status).toBe(400);
+      const json = await res.json();
+      expect(json.error).toContain("MGM_OPENEMS_ALLOW_LOCALHOST=1");
+      expect(mockFrom).not.toHaveBeenCalled();
     });
   });
 

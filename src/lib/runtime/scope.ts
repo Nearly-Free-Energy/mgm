@@ -42,6 +42,13 @@ export const REQUEST_SERVICES = [
   "meteringSiteReader",
   "billingScope",
   "billing",
+  // Billing's issued invoices and community management's customer
+  // accounts and organization microgrids: their contracts (RFC #494 § 3.2),
+  // provided into an organization's request, and the first two into the
+  // erpnext-sync job's worker scope.
+  "issuedInvoices",
+  "customerAccounts",
+  "organizationMicrogrids",
   "billingReview",
   "paymentsScope",
   "paymentProviders",
@@ -58,6 +65,11 @@ export const REQUEST_SERVICES = [
   // Monitoring's worker steps, provided into the monitoring-evaluate job's
   // worker scope only (RFC #454 § 5.1).
   "monitoringWorker",
+  "erpnextScope",
+  "erpnext",
+  // The ERPNext job's steps for one organization, provided into the
+  // erpnext-sync job's worker scope only (RFC #494 § 4.4).
+  "erpnextSync",
 ] as const;
 
 export type OrganizationAccess =

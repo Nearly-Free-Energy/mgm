@@ -554,6 +554,16 @@ export async function dispatchView(
   const decision = await decide(gate, view.plugin);
   // A vendor view calls an outside system, so a disabled plugin gets the gate's refusal and no load.
   if (!decision.ok && def.cost === "vendor") return fail(decision.status, decision.code, decision.message);
+  // An agent client reads nothing of a plugin that is off for the organization
+  // (#525): a db view a person still reads under the gate's notice is refused
+  // with the gate's own answer, before its loader runs. The database holds the
+  // same for the tables of a plugin whose rows mgm_agent reads only while it
+  // is on (RESTRICTIVE policies, such as Site checks' in 20261221120000), so
+  // the loader would otherwise answer an empty list as if there were nothing.
+  // An assistant in the person's own session is not an agent client and still
+  // reads such a view under the notice, as the person does; if that changes,
+  // revisit readForAssistant's note on disabled reads.
+  if (!decision.ok && agent) return fail(decision.status, decision.code, decision.message);
   const notice = decision.ok ? undefined : { tone: "warning" as const, text: decision.message };
   // Counted only when the loader is about to run, so a refused view costs a client nothing.
   const limited = vendorReadRefused(ctx, def.cost);

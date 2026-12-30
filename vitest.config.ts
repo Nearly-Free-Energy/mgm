@@ -92,6 +92,11 @@ export default defineConfig({
             "src/lib/supabase/__tests__/notifying_records.test.ts",
             "src/lib/supabase/__tests__/monitoring_records.test.ts",
             "src/lib/supabase/__tests__/monitoring_evaluate.test.ts",
+            "src/lib/supabase/__tests__/erpnext_sync.test.ts",
+            // Leases the one erpnext-sync worker, as erpnext_sync does, so it runs
+            // one file at a time with the other worker suites, not beside the lib
+            // project's files.
+            "src/lib/supabase/__tests__/erpnext_retry.test.ts",
             "src/lib/supabase/__tests__/notifying_deliver.test.ts",
             "src/lib/supabase/__tests__/notifying_test_send.test.ts",
             "src/lib/supabase/__tests__/worker_lease.test.ts",
@@ -100,6 +105,7 @@ export default defineConfig({
             "src/lib/operations/__tests__/start.db.test.ts",
             "src/lib/operations/__tests__/assisted-step.db.test.ts",
             "src/lib/operations/__tests__/investigation-run.db.test.ts",
+            "src/lib/operations/__tests__/persisted-evidence.db.test.ts",
             "src/lib/operations/investigator/__tests__/cases.db.test.ts",
             "src/lib/operations/surface/__tests__/investigation-assistant.db.test.ts",
             "src/lib/metering/fixture/__tests__/demo-billing.db.test.ts",
@@ -202,6 +208,11 @@ export default defineConfig({
             "src/lib/supabase/__tests__/notifying_records.test.ts",
             "src/lib/supabase/__tests__/monitoring_records.test.ts",
             "src/lib/supabase/__tests__/monitoring_evaluate.test.ts",
+            "src/lib/supabase/__tests__/erpnext_sync.test.ts",
+            // Leases the one erpnext-sync worker, as erpnext_sync does, so it runs
+            // one file at a time with the other worker suites, not beside the lib
+            // project's files.
+            "src/lib/supabase/__tests__/erpnext_retry.test.ts",
             "src/lib/supabase/__tests__/notifying_deliver.test.ts",
             "src/lib/supabase/__tests__/notifying_test_send.test.ts",
             "src/lib/supabase/__tests__/worker_lease.test.ts",
@@ -210,6 +221,7 @@ export default defineConfig({
             "src/lib/operations/__tests__/start.db.test.ts",
             "src/lib/operations/__tests__/assisted-step.db.test.ts",
             "src/lib/operations/__tests__/investigation-run.db.test.ts",
+            "src/lib/operations/__tests__/persisted-evidence.db.test.ts",
             "src/lib/operations/investigator/__tests__/cases.db.test.ts",
             "src/lib/operations/surface/__tests__/investigation-assistant.db.test.ts",
             "src/lib/metering/fixture/__tests__/demo-billing.db.test.ts",
@@ -227,6 +239,7 @@ export default defineConfig({
             "src/app/api/gui/view/__tests__/period-review.db.test.ts",
             "src/app/api/gui/view/__tests__/period-history.db.test.ts",
             "src/app/api/gui/view/__tests__/investigations.db.test.ts",
+            "src/app/api/gui/view/__tests__/site-checks.db.test.ts",
             "src/app/api/gui/view/__tests__/notifications.db.test.ts",
             "src/app/api/gui/view/__tests__/monitoring.db.test.ts",
             "src/app/api/workers/notifying-deliver/__tests__/route.db.test.ts",
@@ -290,6 +303,7 @@ export default defineConfig({
             "src/app/api/gui/view/__tests__/period-review.db.test.ts",
             "src/app/api/gui/view/__tests__/period-history.db.test.ts",
             "src/app/api/gui/view/__tests__/investigations.db.test.ts",
+            "src/app/api/gui/view/__tests__/site-checks.db.test.ts",
             "src/app/api/gui/view/__tests__/notifications.db.test.ts",
             "src/app/api/gui/view/__tests__/monitoring.db.test.ts",
             "src/app/api/workers/notifying-deliver/__tests__/route.db.test.ts",

@@ -25,13 +25,18 @@ export type BatteryChargeParams = {
   quietMinutes: number;
 };
 
-const FIELDS = {
+/**
+ * Its own fields' ranges, beside the common ones, and its one list; the
+ * set-rule body (../schemas.ts) takes them from here, and
+ * fn_monitoring_rule_params_error (20261213100000) mirrors them.
+ */
+export const BATTERY_CHARGE_FIELDS = {
   ...COMMON_FIELDS,
   reservePct: { min: 1, max: 99, integer: true },
   cutoffPct: { min: 0, max: 98, integer: true },
   marginPct: { min: 1, max: 20, integer: true },
 };
-const LISTS = { levelsPct: { min: 1, max: 99, integer: true, minLength: 0, maxLength: 5 } };
+export const BATTERY_CHARGE_LISTS = { levelsPct: { min: 1, max: 99, integer: true, minLength: 0, maxLength: 5 } };
 
 /** Every level, highest first; the last is the reserve. */
 const levels = (params: BatteryChargeParams) => [...params.levelsPct, params.reservePct];
@@ -57,7 +62,7 @@ export const batteryCharge: Detector<BatteryChargeParams> = {
   name: "battery-charge",
   defaults: null,
   checkParams(raw: unknown): ParamsCheck<BatteryChargeParams> {
-    const { values, problems } = readFields(raw, FIELDS, LISTS);
+    const { values, problems } = readFields(raw, BATTERY_CHARGE_FIELDS, BATTERY_CHARGE_LISTS);
     if (problems.length) return { ok: false, problems };
     const more: ParamsProblem[] = [];
     if (values.reservePct <= values.cutoffPct) more.push({ field: "reservePct", problem: "cannot_fire" });
@@ -77,10 +82,16 @@ export const batteryCharge: Detector<BatteryChargeParams> = {
       confirmations: params.confirmations,
       quietMs: params.quietMinutes * 60_000,
       severityOf: (depth) => (depth >= all.length ? "critical" : "warn"),
+      // step calls facts only for a reading observe() did not answer null
+      // for, so the charge is read here. Were it not, the empty object would
+      // be refused by fn_monitoring_incident_facts_error rather than stored
+      // as a charge of 0.
       facts: (kind, depth): Facts =>
-        kind === "resolved"
-          ? { socPct: soc ?? 0, restorePct: all[0] + params.marginPct }
-          : { socPct: soc ?? 0, levelPct: all[depth - 1] },
+        soc === null
+          ? {}
+          : kind === "resolved"
+            ? { socPct: soc, restorePct: all[0] + params.marginPct }
+            : { socPct: soc, levelPct: all[depth - 1] },
     });
   },
 };

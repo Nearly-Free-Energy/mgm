@@ -14,8 +14,10 @@
  *
  * The first job is Notifying's `notifying-deliver` (#469, migration
  * 20261209130000); Monitoring's `monitoring-evaluate` (MON 5, #472,
- * migration 20261209140000) follows. The retention duty (E5, #461) brings
- * its own. Each re-issues `fn_worker_job_spec` with every job before it.
+ * migration 20261209140000) and the ERPNext plugin's `erpnext-sync` (RFC
+ * #494, migration 20261215100000) follow. The retention duty (E5, #461)
+ * brings its own. Each re-issues `fn_worker_job_spec` with every job before
+ * it.
  *
  * A job that keeps a bound by its schedule (the retention duty) reports the
  * age of the oldest row still eligible on each succeeded run, as a number of
@@ -79,6 +81,8 @@ export type WorkerJob = DatabaseWorkerJob | ApplicationWorkerJob;
 export const MONITORING_EVALUATE_JOB = "monitoring-evaluate";
 /** The name of Notifying's delivery job. */
 export const NOTIFYING_DELIVER_JOB = "notifying-deliver";
+/** The ERPNext plugin's job, which records customers and invoices in an organization's books (RFC #494 § 4.4). */
+export const ERPNEXT_SYNC_JOB = "erpnext-sync";
 
 /**
  * Every job, by name. A name is lower-case words joined by hyphens, as
@@ -150,5 +154,33 @@ export const WORKER_JOBS: Readonly<Record<string, Readonly<WorkerJob>>> = Object
     repeat: "safe",
     route: "/api/workers/notifying-deliver",
     timeBound: "45s",
+  }),
+  /**
+   * The ERPNext plugin's job (RFC #494 § 4.4; migration 20261215100000):
+   * records each organization's customers and issued invoices in its books,
+   * as drafts, every 15 minutes (the decisions of 14 December 2026 on #494,
+   * item 4), through POST /api/workers/erpnext-sync. A duty. `skip` applies
+   * per organization: a run takes nothing from an organization where
+   * ERPNext is off (composeWorker asks, and fn_erpnext_sync_due,
+   * fn_erpnext_enqueue, fn_erpnext_claim and fn_erpnext_begin_create ask
+   * again). The time bound, 60 seconds, leaves the route's maxDuration (100
+   * seconds) room for a posting or a mapping check in flight at it
+   * (SYNC_TIMING in src/lib/erpnext/sync.ts) and is below the lease's end
+   * (120 seconds; § 14 amendment 8). Four failed runs in a row, an hour,
+   * flag it on the workers view. A run's outcome says whether the job ran:
+   * a posting the books refuse is that posting's status, and an
+   * organization the books stop is its sync state (src/lib/erpnext/
+   * sync-run.ts).
+   */
+  [ERPNEXT_SYNC_JOB]: Object.freeze({
+    plugin: "erpnext",
+    scope: "installation",
+    kind: "application",
+    schedule: "*/15 * * * *",
+    failureLimit: 4,
+    whileOff: "skip",
+    repeat: "safe",
+    route: "/api/workers/erpnext-sync",
+    timeBound: "60s",
   }),
 });

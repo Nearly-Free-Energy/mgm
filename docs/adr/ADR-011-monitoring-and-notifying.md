@@ -10,6 +10,15 @@ day, reviewing as code owner in arindahills's place
 ([acceptance](https://github.com/Nearly-Free-Energy/mgm/issues/454#issuecomment-7528091974)).
 dismasfriday also answered open question 2 (no).
 
+Decision 2's hand-over was amended on 12 December 2026 by tushabe (an
+escalation is handed over only when it raises the incident's severity),
+and so was the battery-voltage detector of RFC #454 § 4.2 (a reading at
+rest counts toward opening). Both decisions are recorded in comments on
+#454 and built by MON 7a (#474, migration `20261213100000`); the RFC's
+body was not edited, so its § 4.2 battery-voltage row ("while
+discharging") and its § 4.3 hand-over ("each transition's notice") still
+read as before, and this ADR is what holds. See "Amendments" below.
+
 It builds on RFC #398 (ADR-010): Monitoring's and Notifying's jobs are the
 first application jobs that ADR-010 describes, and this ADR answers #398's
 open question 1 for those two jobs only.
@@ -18,8 +27,9 @@ open question 1 for those two jobs only.
 and the first four detectors, MON 2 and MON 3) is built, by pull request
 #456 (`src/lib/monitoring/`), and so are Notifying's records (NTF 1),
 its surface (NTF 3), its delivery job (NTF 2), Monitoring's records (MON 4),
-Monitoring's scheduled check (MON 5) and Monitoring's surface (MON 6), as the
-table says; nothing else is. It records a
+Monitoring's scheduled check (MON 5), Monitoring's surface (MON 6), the
+battery detectors' rules and levels (MON 7a) and meter voltage (MON 7b),
+as the table says; nothing else is. It records a
 decided design. Each part names the work item that builds it, and until
 that item merges the code does not do what this ADR says:
 
@@ -33,7 +43,7 @@ that item merges the code does not do what this ADR says:
 | MON 4 (#471) | Monitoring's catalog entry, tables, rule function and health read. Built by migration 20261209110000; the database accepts the gateway-offline and grid-outage detectors, and MON 7 adds the battery ones. |
 | MON 5 (#472) | The `monitoring-evaluate` worker, its route, `fn_monitoring_apply`, the handoff, the `monitoring.incident` topic and the heartbeat. Built, with migration `20261209140000`; the hosting-region measurement of decision 3 is left for the first deployment. |
 | MON 6 (#473) | Monitoring's views, watchers, action and pages. Built, with migration `20261212180000`. |
-| MON 7 (#474) | The battery detectors' levels, and meter voltage. |
+| MON 7 (#474) | The battery detectors' levels, and meter voltage. The battery part (7a) is built, with migration `20261213100000`; meter voltage (7b) is built, with migration `20261213110000`. |
 | MON 8 (#475) | This ADR, `docs/setup.md` and CLAUDE.md. |
 | MON 9 (#476) | The parallel run, the outside check of both heartbeats, and retiring the separate service. |
 
@@ -116,11 +126,27 @@ device connectivity (Metering, unchanged), diagnosing device faults
 
 2. **The handoff: one transaction for a transition and its notice.**
    (RFC #454 decision 2; MON 5, NTF 1.)
-   - `fn_monitoring_apply` hands each transition's notice to Notifying in
-     the same database transaction as the transition, by calling
+   - `fn_monitoring_apply` hands a transition's notice to Notifying in the
+     same database transaction as the transition, by calling
      `fn_notifying_enqueue` itself, and only while
-     `mgm_plugin_enabled_for_org(org, 'notifying')` is true. The dedupe
-     key is the incident and the event.
+     `mgm_plugin_enabled_for_org(org, 'notifying')` is true. It hands over
+     every opening and every resolution, and an escalation only when it
+     raises the incident's severity (amended 12 December 2026). Every
+     escalation still updates the incident in MGM: a battery charge
+     falling through several warn levels moves the incident's level and
+     `escalated_at` at each one, and is mailed once more only when it
+     reaches the reserve (critical). So an incident sends at most three
+     notices: opened, escalated, resolved (RFC § 5.4). SQL decides it, by
+     the severity the incident held before, under the row lock the apply
+     already takes, so it holds for every detector whatever the job sends.
+   - The dedupe key is the incident and the event. It stays unique
+     because a severity only rises, and only from warn to critical, so an
+     incident hands over at most one escalation. A third severity, or one
+     that may fall, would need the escalation keyed by its severity
+     (`<incident>:escalated:<severity>`). Before the amendment a second
+     escalation of one incident came back as the first's stored notice,
+     so the critical mail of a drain through several warn levels was never
+     sent.
    - `fn_notifying_enqueue` is granted to no role (decided on #454): its
      only caller is `fn_monitoring_apply`, which calls it as its owner, so
      the service role cannot call it directly. It still refuses a call
@@ -299,7 +325,7 @@ device connectivity (Metering, unchanged), diagnosing device faults
 10. **Meter voltage names no meter in mail.** (RFC #454 decision 10; MON 7.)
     A `meter-voltage` notice gives a count and a link; the page names the
     meters to staff who may read them, since a meter may be named after its
-    tenant.
+    tenant. How MON 7b builds it is under "Amendments".
 
 11. **Retention is 400 days** (RFC #454 decision 11) for resolved
     incidents, and for settled notices and their deliveries, each deleted
@@ -316,8 +342,13 @@ device connectivity (Metering, unchanged), diagnosing device faults
   (`opened`, `escalated`, `resolved`) out. They register into the root
   registry `monitoringDetectors`. The first are `gateway-offline`
   (critical), `grid-outage` (warn), `battery-charge` (warn; critical at or
-  under the rule's reserve level, `reservePct`) and `battery-voltage`;
-  `meter-voltage` follows in phase 3. Every detector needs N readings in a
+  under the rule's reserve level, `reservePct`) and `battery-voltage` (warn
+  below its warn level, critical below its critical one, counting every
+  reading that is not charging, at rest included; amended 12 December
+  2026);
+  and `meter-voltage` (warn below its warn level, critical below its
+  critical one, per meter, with one summary incident on the site that
+  mails; MON 7b, see "Amendments"). Every detector needs N readings in a
   row to open or resolve, treats a missing, stale or implausible value as
   no reading, opens one incident per condition with a quiet period before
   it opens again, and has thresholds that cannot fire refused when a rule
@@ -407,6 +438,102 @@ device connectivity (Metering, unchanged), diagnosing device faults
   `notifying_test_sends`, which it alone writes (decided on #454; migration
   `20261209120000`, five a person per UTC day). No view or watcher carries
   `agent: "read"`.
+
+## Amendments
+
+- **12 December 2026, tushabe, recorded in comments on #454 (the RFC's
+  body is unchanged); built by MON 7a (#474, migration
+  `20261213100000`).**
+  - Decision 2: an escalation is handed to Notifying only when it raises
+    the incident's severity (above). `battery-charge` mails when it opens,
+    when it reaches its reserve and when it ends; a further warn level
+    updates the incident in MGM only, and its page calls `escalated_at`
+    "Last level change" for that detector.
+  - RFC § 4.2's `battery-voltage` row: a low pack voltage counts toward
+    opening on every reading that is not charging, at rest or
+    discharging, not only while discharging. A low voltage at rest is the
+    clearer sign of a pack drained toward its cut-off (#456 review note
+    3), and a slow drain under the provider's idle band (50 W) is no
+    longer missed. It still resolves only on charging readings.
+  - `battery-voltage` reports its pack voltage as `packV` (1 to 1500 V),
+    so `voltageV` keeps one meaning, the grid's (0 to 500 V). It judges
+    only pack voltages in the rule's own band, half the cut-off to twice
+    the warn level within 1 to 1500 V, so a value in another unit is no
+    reading rather than a voltage that is never low.
+  - Saving a battery rule is never refused for the site's data (#456
+    review note 2). The rules page warns at once when the microgrid has
+    no battery device the check can read, and, once the check has run,
+    when it has read the site for 30 minutes since the rule was last
+    changed, or since its last usable reading, with nothing usable since
+    (`fn_monitoring_coverage`, a person-facing read of counts and times).
+    A refusal would need a live read of the site inside the person's
+    request, with the stored credential and a vendor's latency.
+  - On the pilot's SRNE driver `ess0/ActivePower` is the battery's DC
+    power and `ess0/BatteryVoltage` is in mV, read from NFE's OpenEMS
+    source (#456 review notes 1 and 2); the OpenEMS provider now reads the
+    pack voltage as mV. Its sign, positive while discharging, follows the
+    validated comment in `SrneEssImpl.java`; the battery current channel's
+    own text in `SrneEss.java` says the opposite. `battery-voltage` takes
+    its direction from that sign alone. A live reading at the pilot on
+    14 December 2026 (#510) confirmed both: `ess0/BatteryVoltage` read
+    51 171 to 54 464 mV over the day, and `ActivePower` and
+    `BatteryCurrent` were negative while the battery charged and positive
+    while it discharged. The comment on `getOpenEmsSiteNow` gives the
+    source paths and the readings.
+
+- **MON 7b (#474, migration `20261213110000`): how meter voltage is
+  built, for review on its pull request.** These follow from RFC #454 and
+  decision 10 and change no decision above; the RFC's body is unchanged.
+  - Which meters (RFC § 4.1): the house meters the daily operations view
+    reads on the microgrid's day of the check (`pickSiteSources`: the
+    readable consumption meters linked to a tenant that day), by id, at
+    most 200, so an incident and that day's chart read the same devices.
+    The worker reads the day's tenant links as device ids only, on the
+    job's client, and stores only device ids. It reads them, and the
+    meters, only on a microgrid where this rule runs; a failed read of the
+    links costs this detector its meters for that check (judged as no
+    data), not the rest of the site's read.
+  - A meter's voltage is the highest of its phases (`VoltageL1`..`L3`, as
+    `grid-outage` reads the grid meter), not OpenEMS's `Voltage`, which a
+    three-phase driver averages over phases a single-phase house leaves at
+    0 V. A reading outside 20 to 500 V is no reading, so the detector finds
+    low voltage, not houses without power (`gateway-offline` and
+    `grid-outage` cover a site gone dark). The pilot's tenant meters run
+    CHINT DDSU666, a single-phase driver: read live on 14 December 2026
+    (#476), each meter's `VoltageL1` equalled its `Voltage`, in mV, and
+    the other two phases had no value.
+  - Decision 10's count: each meter is its own condition and its own
+    incident, which hands no notice over; `fn_monitoring_apply` refuses a
+    meter's transition that carries notice facts, so the database holds
+    the decision. The site subject is a summary, the one incident that
+    mails: level-triggered, open while any meter that gave a usable
+    voltage within ten minutes (`MAX_GAP_MS`) is open, critical once any
+    such meter is critical, ended when none is. Its facts give how many
+    meters are at the level it names (at critical, the meters below the
+    critical level) and the lowest voltage read below the level among them
+    on that check (none when none of them read below it), never a meter;
+    more meters at its level than on the previous check is a same-severity
+    escalation, recorded and not mailed (decision 2 as amended), and its page calls
+    `escalated_at` "Last change of level or count". So a sag across a site
+    mails at most opened, critical and resolved per subscriber per quiet
+    period. A meter that goes silent (its voltage under 20 V, its gateway
+    offline) or leaves coverage stops counting toward the summary, and its
+    own incident stays open, as no data, until #493 decides what ends an
+    incident nothing evaluates any more. So the summary can end while such
+    a meter is still low: its resolution counts them (`metersSilent`), and
+    its mail then says that many low meters stopped reporting, not that
+    every low meter is back.
+  - The summary's page lists its meters' incidents by overlapping open
+    spans (no parent column), one line per incident, open ones first, named from `devices.name` with the person's
+    own client; the view declares a `meter_` key prefix, so no assistant
+    mark can be added to it, and nothing is granted to `mgm_agent`.
+  - Residual, accepted with decision 10: on a microgrid with one meter, a
+    count of one and the lowest voltage point at one tenant for anyone who
+    knows the site.
+  - `fn_monitoring_apply` takes up to 256 evaluations a microgrid (it took
+    64), and the plan keeps within it: a meter no longer covered whose
+    condition is closed is not evaluated, a subject that is not a meter is
+    never left out, and open meters come first.
 
 ## Open, with owners
 
